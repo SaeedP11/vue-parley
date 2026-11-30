@@ -4,9 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Chat Events**: Support self-departure notification ("You left the chat") and 8-hour membership expiration event notices with localized English and Persian strings.
+- **Conversation List**: Enforce mandatory filter selection with active conversation filter enabled by default.
+
 ### Performance
 
-- **Video Player**: Optimize video player responsiveness and eliminate buffering lag during media playback.
+- **Video Player**: Optimize video player responsiveness and eliminate buffering lag during media playback with throttled range updates and cached timeline slider geometry.
 
 ## [5.7.5] - 2026-11-23
 

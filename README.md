@@ -269,6 +269,7 @@ Every component and directive the chat uses is imported by the component itself,
 | `provideCallHandlers(handlers)` | Supplies call handlers from inside a component. |
 | `ChatPage` | The whole chat: contact list, conversation and call view. |
 | `Call` | The call view (async). |
+| `Whiteboard`, `WhiteboardDialog`, `WhiteboardRgbPicker`, `CallPaintBoard` | Collaborative drawing canvas and dialog (Konva-powered) supporting responsive toolbars, fit-to-content, floating HUD, and live WebRTC stream presentation. |
 | `ChatList`, `ChatConversation`, `ChatHeader`, `ChatMessages`, `ChatInput`, `ChatBubble` | Building blocks for custom layouts. |
 | `BIcon`, `BEmojiPicker`, `BVirtualVerticalList` | A Phosphor icon by name (rendered by `@iconify/vue` from bundled `ph` data, so it never calls the Iconify API), the emoji picker (PrimeVue and Tailwind; its `select` event carries an `EmojiSelection`, `{ emoji, label }`) and the virtualised list the chat uses. Every other control is a PrimeVue component. |
 | `useChatStore`, `useMessagesStore`, `useMediaStore`, `useProfileStore`, `useCallStore` | The Pinia stores. |
