@@ -6,3 +6,18 @@ export { createBroadcastCallHandlers } from "./call";
 export type { FakeCallHandlers } from "./call";
 export { demoData, e2eData } from "./data";
 export type { FakeData } from "./data";
+export { createMockMediaStream } from "./mockMedia";
+export type {
+  MockCameraVariant,
+  MockMediaOptions,
+  MockMediaVariant,
+  MockScreenVariant,
+  MockStreamHandle,
+} from "./mockMedia";
+export { createMockCallLab } from "./mockCall";
+export type {
+  AddMockParticipantOptions,
+  MockableCallSession,
+  MockParticipantEntry,
+  MockPresetId,
+} from "./mockCall";

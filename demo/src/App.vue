@@ -3,12 +3,14 @@ import { ref, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 import { ChatPage, WhiteboardDialog, type Message } from "vue-parley";
 import { userId } from "./user";
+import MockCallLab from "./components/MockCallLab.vue";
 
 const { locale } = useI18n();
 const dark = ref(matchMedia("(prefers-color-scheme: dark)").matches);
 watchEffect(() => document.documentElement.classList.toggle("dark", dark.value));
 
 const showWhiteboard = ref(false);
+const showMockCallLab = ref(false);
 const demoWhiteboardParticipants = [
   { id: "me", userId: "me", name: "Me", isSelf: true, status: "connected" as const, media: { audio: true, video: false } },
   { id: "sara", userId: "sara", name: "Sara Mohammadi", isSelf: false, status: "connected" as const, media: { audio: false, video: false } },
@@ -55,6 +57,7 @@ const messageOptions = (message: Message) => [
       </select>
       <label><input v-model="dark" type="checkbox" /> Dark</label>
       <button class="demo-chip" @click="showWhiteboard = true">🎨 Whiteboard</button>
+      <button class="demo-chip" @click="showMockCallLab = !showMockCallLab">📹 Mock Call Lab</button>
     </header>
 
     <ChatPage class="demo-chat" :header-options="headerOptions" :message-options="messageOptions">
@@ -75,6 +78,8 @@ const messageOptions = (message: Message) => [
       :participants="demoWhiteboardParticipants"
       @close="showWhiteboard = false"
     />
+
+    <MockCallLab v-model:open="showMockCallLab" />
   </div>
 </template>
 
