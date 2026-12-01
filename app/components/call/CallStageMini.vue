@@ -274,11 +274,24 @@ const endCall = async () => {
 
 @media (max-width: 640px) {
   .call-mini {
+    width: min(15.5rem, calc(100vw - 1rem));
     padding: 0.5rem;
+    border-radius: 1rem;
+  }
+
+  .call-mini-avatar,
+  .call-mini-btn {
+    width: 2.5rem;
+    height: 2.5rem;
   }
 
   .call-mini-video {
-    height: 7rem;
+    height: 5.5rem;
+    margin-top: 0.5rem;
+  }
+
+  .call-mini-person {
+    padding: 0.25rem 0.5rem;
   }
 }
 </style>

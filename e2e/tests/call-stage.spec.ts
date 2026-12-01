@@ -124,3 +124,76 @@ test("disables camera and mic button actions when no accessible and connected de
   await expect(camBtn).toBeEnabled();
   await expect(micBtn).toBeEnabled();
 });
+
+test("stage and mini card stay responsive without overflow across phone, landscape, tablet, and desktop", async ({
+  context,
+}) => {
+  const [alice, bob] = await openCallers(
+    context,
+    [
+      { user: "alice", name: "Alice" },
+      { user: "bob", name: "Bob" },
+    ],
+    "&stage=1&locale=en",
+  );
+
+  await openConversation(alice!, "c1");
+  await alice!.getByTestId("chat-start-call").click();
+  const stage = alice!.getByTestId("call-stage");
+  await expect(stage).toBeVisible();
+
+  // Solo call on desktop: main stage spans full width (no empty left sidebar).
+  await alice!.setViewportSize({ width: 1280, height: 800 });
+  const soloMetrics = await alice!.evaluate(() => {
+    const screen = document.querySelector(".call-screen")!;
+    const main = document.querySelector(".call-main")!;
+    return {
+      screenWidth: screen.getBoundingClientRect().width,
+      mainWidth: main.getBoundingClientRect().width,
+    };
+  });
+  expect(soloMetrics.mainWidth).toBeGreaterThan(soloMetrics.screenWidth * 0.85);
+
+  // Bob joins: multi-participant layout across all viewport sizes.
+  await openConversation(bob!, "c1");
+  const join = bob!.getByTestId("chat-join-call");
+  await expect(join).toBeEnabled({ timeout: 20_000 });
+  await join.click();
+  await expect(stage.locator(".call-main-footer")).toContainText("Bob", { timeout: 30_000 });
+
+  for (const size of [
+    { width: 320, height: 568 },
+    { width: 390, height: 844 },
+    { width: 844, height: 390 },
+    { width: 820, height: 1180 },
+    { width: 1280, height: 800 },
+  ]) {
+    await alice!.setViewportSize(size);
+    const metrics = await alice!.evaluate(() => {
+      const screen = document.querySelector(".call-screen") as HTMLElement;
+      const main = document.querySelector(".call-main") as HTMLElement;
+      const controls = document.querySelector(".call-controls") as HTMLElement;
+      return {
+        overflow: screen.scrollWidth > screen.clientWidth,
+        mainHeight: main.getBoundingClientRect().height,
+        controlsBottom: controls.getBoundingClientRect().bottom,
+        viewportHeight: window.innerHeight,
+      };
+    });
+    expect(metrics.overflow, `overflow at ${size.width}x${size.height}`).toBe(false);
+    expect(metrics.mainHeight, `mainHeight at ${size.width}x${size.height}`).toBeGreaterThan(120);
+    expect(metrics.controlsBottom, `controlsBottom at ${size.width}x${size.height}`).toBeLessThanOrEqual(
+      metrics.viewportHeight + 1,
+    );
+  }
+
+  // Minimized card fits cleanly on narrow phones.
+  await alice!.setViewportSize({ width: 320, height: 568 });
+  await stage.getByTestId("call-stage-minimize").click();
+  const mini = alice!.getByTestId("call-stage-mini");
+  await expect(mini).toBeVisible();
+  const miniBox = await mini.boundingBox();
+  expect(miniBox).not.toBeNull();
+  expect(miniBox!.width).toBeLessThanOrEqual(320);
+  expect(miniBox!.x + miniBox!.width).toBeLessThanOrEqual(320);
+});

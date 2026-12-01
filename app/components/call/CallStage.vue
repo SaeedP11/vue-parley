@@ -330,7 +330,9 @@ const extraPanel = ref<HTMLElement>();
 const extraLit = computed(
   () => media.isScreenSharing.value || media.isWhiteboardSharing.value || isLit.value,
 );
-onClickOutside(extraPanel, () => (moreOpen.value = false), { ignore: [moreButton] });
+onClickOutside(extraPanel, () => (moreOpen.value = false), {
+  ignore: [moreButton, ".p-popover", "[data-pc-name='popover']"],
+});
 onKeyStroke("Escape", () => (moreOpen.value = false));
 onKeyStroke("[", (event) => {
   if (!event.altKey) return;
@@ -349,7 +351,12 @@ const onExtraClick = (event: MouseEvent) => {
 </script>
 
 <template>
-  <section class="call-screen vue-chat font-chat-family" :dir="dir" data-testid="call-stage">
+  <section
+    class="call-screen vue-chat font-chat-family"
+    :class="{ 'call-screen--solo': !hasMediaList }"
+    :dir="dir"
+    data-testid="call-stage"
+  >
     <header class="call-header">
       <div class="call-brand">
         <span class="call-logo">
@@ -392,7 +399,7 @@ const onExtraClick = (event: MouseEvent) => {
       </div>
     </header>
 
-    <div ref="mainCard" class="call-main" :class="{ 'call-main--expanded': isExpanded }" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerUp">
+    <div ref="mainCard" class="call-main" :class="{ 'call-main--expanded': isExpanded, 'call-main--presenting': activePresentations.length > 0 }" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerUp">
       <!-- Parallel Active Presentations Dock -->
       <div
         v-if="activePresentations.length > 0"
@@ -1014,6 +1021,11 @@ const onExtraClick = (event: MouseEvent) => {
   background: rgb(0 0 0 / 0.55);
   color: #fff;
 }
+.call-screen .call-tile-zoom::after {
+  content: "";
+  position: absolute;
+  inset: -0.375rem;
+}
 .call-tile:fullscreen {
   border-radius: 0;
 }
@@ -1022,7 +1034,13 @@ const onExtraClick = (event: MouseEvent) => {
   display: none;
 }
 .call-chip--button {
+  position: relative;
   cursor: pointer;
+}
+.call-chip--button::after {
+  content: "";
+  position: absolute;
+  inset: -0.25rem;
 }
 .call-chip.call-chip--icon {
   justify-content: center;
@@ -1096,9 +1114,12 @@ const onExtraClick = (event: MouseEvent) => {
 }
 
 .call-brand h1 {
-  font-size: 1.25rem;
+  overflow: hidden;
+  font-size: clamp(0.95rem, 3.6vw, 1.25rem);
   font-weight: 800;
   line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .call-brand p {
@@ -1107,6 +1128,27 @@ const onExtraClick = (event: MouseEvent) => {
   font-size: 0.75rem;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+@media (max-width: 479.98px) {
+  .call-brand {
+    gap: 0.5rem;
+  }
+
+  .call-brand p {
+    display: none;
+  }
+
+  .call-meta {
+    gap: 0.3125rem;
+  }
+
+  .call-chip {
+    height: 2.125rem;
+    padding-inline: 0.5rem;
+    font-size: 0.75rem;
+    border-radius: 11px;
+  }
 }
 
 .call-logo {
@@ -1179,11 +1221,14 @@ const onExtraClick = (event: MouseEvent) => {
 .call-main { touch-action: none; user-select: none; }
 .call-gesture-hint { display: none; }
 .call-orientation-notice { position: absolute; top: 4.5rem; left: 50%; transform: translateX(-50%); z-index: 4; padding: 0.4rem 0.75rem; border-radius: 0.6rem; background: rgb(6 20 27 / 0.75); color: #fff; font-size: 0.8rem; pointer-events: none; white-space: nowrap; }
-@media (max-width: 767.98px) { .call-gesture-hint { position: absolute; bottom: 4.25rem; inset-inline-start: 1rem; z-index: 3; display: block; max-width: 48%; padding: 0.35rem 0.55rem; border-radius: 0.6rem; background: rgb(6 20 27 / 0.7); color: #fff; font-size: 0.7rem; pointer-events: none; } }
-.call-screen .call-view-controls { position: absolute; bottom: 4rem; inset-inline-end: 1rem; display: flex; gap: 0.4rem; z-index: 4; }
+@media (max-width: 767.98px) { .call-gesture-hint { position: absolute; bottom: 5.25rem; inset-inline-start: 1rem; z-index: 3; display: block; max-width: 48%; padding: 0.35rem 0.55rem; border-radius: 0.6rem; background: rgb(6 20 27 / 0.7); color: #fff; font-size: 0.7rem; pointer-events: none; } }
+.call-screen .call-view-controls { position: absolute; bottom: 4.75rem; inset-inline-end: 1rem; display: flex; gap: 0.4rem; z-index: 4; }
 .call-screen .call-view-controls button { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border: 1px solid rgb(255 255 255 / 0.28); border-radius: 12px; background: rgb(6 20 27 / 0.75); color: white; font-size: 1.4rem; }
 .call-screen .call-view-controls button:disabled { opacity: 0.4; }
-@media (max-width: 767.98px) { .call-screen .call-view-controls .call-zoom-step { display: none; } }
+@media (max-width: 767.98px) {
+  .call-screen .call-view-controls { bottom: 5.25rem; }
+  .call-screen .call-view-controls .call-zoom-step { display: none; }
+}
 .call-main--expanded {
   margin: 0;
   border-radius: 0;
@@ -1356,12 +1401,43 @@ const onExtraClick = (event: MouseEvent) => {
 
 .call-presentation-dock {
   position: absolute;
-  top: 0.75rem;
+  top: 3.75rem;
   inset-inline: 0.75rem;
   z-index: 10;
   display: flex;
   justify-content: center;
   pointer-events: none;
+}
+
+@media (min-width: 1024px) {
+  .call-presentation-dock {
+    top: 0.75rem;
+    inset-inline: 15rem 4.25rem;
+  }
+}
+
+.call-main--presenting .call-notice {
+  inset-block-start: 6.75rem;
+}
+
+.call-main--presenting .call-sound {
+  top: 6.75rem;
+}
+
+.call-main--presenting .call-orientation-notice {
+  top: 7.25rem;
+}
+
+@media (min-width: 1024px) {
+  .call-main--presenting .call-notice,
+  .call-main--presenting .call-sound {
+    top: 4.25rem;
+    inset-block-start: 4.25rem;
+  }
+
+  .call-main--presenting .call-orientation-notice {
+    top: 4.75rem;
+  }
 }
 
 .call-presentation-tabs {
@@ -1464,6 +1540,9 @@ const onExtraClick = (event: MouseEvent) => {
   display: flex;
   align-items: center;
   gap: 0.25rem;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   background: rgba(255, 255, 255, 0.06);
   padding: 0.2rem;
   border-radius: 0.5rem;
@@ -1472,6 +1551,7 @@ const onExtraClick = (event: MouseEvent) => {
 
 .call-media-filter-btn {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 0.3rem;
   padding: 0.2rem 0.5rem;
@@ -1482,6 +1562,7 @@ const onExtraClick = (event: MouseEvent) => {
   background: transparent;
   border: none;
   cursor: pointer;
+  white-space: nowrap;
   transition: all 0.15s ease;
 }
 
@@ -1775,133 +1856,28 @@ const onExtraClick = (event: MouseEvent) => {
 }
 
 
-.call-members-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 10;
-  display: flex;
-  align-items: flex-end;
-  background: rgb(0 0 0 / 0.58);
-  backdrop-filter: blur(3px);
+.call-tile:has(.call-tile-media-dock) .call-badge--tile {
+  display: none;
 }
 
-.call-members {
-  width: 100%;
-  max-height: min(75dvh, 36rem);
-  padding: 1rem var(--gutter) calc(1rem + env(safe-area-inset-bottom));
-  overflow-y: auto;
-  color: var(--text-primary);
-  border: 1px solid var(--border-soft);
-  border-radius: 24px 24px 0 0;
-  background: #17222d;
-  box-shadow: 0 -18px 50px rgb(0 0 0 / 0.35);
-}
-
-.call-members header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 0.75rem;
-}
-
-.call-screen .call-members-close {
-  width: 2.5rem;
-  height: 2.5rem;
-  padding: 0 !important;
-  color: var(--text-primary) !important;
-  border: 1px solid var(--border-soft) !important;
-  border-radius: 12px !important;
-  background: var(--background-control) !important;
-}
-
-.call-members ul {
-  display: flex;
-  flex-direction: column;
-  gap: 0.625rem;
-}
-
-.call-members li {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-  padding: 0.75rem;
-  border: 1px solid var(--border-soft);
-  border-radius: 16px;
-  background: var(--background-panel);
-}
-
-.call-members li.is-main {
-  border-color: rgb(42 201 188 / 0.75);
-  box-shadow: inset 0 0 0 1px rgb(42 201 188 / 0.18);
-}
-
-.call-member-avatar {
-  display: grid;
-  flex: 0 0 2.5rem;
-  place-items: center;
-  height: 2.5rem;
-  border-radius: 50%;
-  background: #3d496c;
-}
-
-.call-member-name {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.call-member-name strong {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.call-member-name small {
-  color: var(--text-muted);
-  font-size: 0.6875rem;
-}
-
-.call-screen .call-member-pick {
-  flex-shrink: 0;
-  padding: 0.625rem 0.75rem !important;
-  color: #102026 !important;
-  font-size: 0.75rem;
-  border: 0 !important;
-  border-radius: 11px !important;
-  background: var(--accent-turquoise) !important;
-}
-
-.call-screen .call-member-pick:disabled {
-  color: #b5eee7 !important;
-  background: #1e514f !important;
-  opacity: 1;
-}
-
-@media (min-width: 768px) {
-  .call-members-backdrop {
-    align-items: stretch;
-    justify-content: flex-start;
+@media (max-width: 767.98px) {
+  .call-tile-onstage {
+    max-width: calc(100% - 3.25rem);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .call-members {
-    width: min(25rem, 42vw);
-    max-height: none;
-    border-radius: 0 24px 24px 0;
+  .call-tile:has(.call-tile-media-dock) .call-tile-onstage {
+    display: none;
   }
 }
 
-@media (min-width: 768px) {
-  .call-others {
-    height: clamp(8rem, 20dvh, 13rem);
-  }
-}
-
-@media (min-width: 768px) {
+@media (min-width: 768px) and (min-height: 520px) {
   .call-screen {
     display: grid;
     grid-template-rows: auto auto minmax(0, 1fr) auto;
-    grid-template-columns: clamp(17rem, 23vw, 22rem) minmax(0, 1fr);
+    grid-template-columns: clamp(15rem, 23vw, 22rem) minmax(0, 1fr);
     gap: 0 1rem;
     padding: 1.5rem;
   }
@@ -1916,6 +1892,10 @@ const onExtraClick = (event: MouseEvent) => {
     grid-row: 2 / 4;
     grid-column: 2;
     margin: 0;
+  }
+
+  .call-screen--solo .call-main {
+    grid-column: 1 / 3;
   }
 
   .call-others-title {
@@ -1946,7 +1926,33 @@ const onExtraClick = (event: MouseEvent) => {
   .call-controls {
     grid-row: 4;
     grid-column: 1 / 3;
+    justify-content: center;
+    gap: 0.75rem;
     margin: 1.25rem 0 0;
+  }
+}
+
+@media (max-height: 519.98px) {
+  .call-header {
+    min-height: 2.75rem;
+  }
+
+  .call-brand p {
+    display: none;
+  }
+
+  .call-others {
+    height: 5.25rem;
+  }
+
+  .call-others--scroll .call-tile {
+    flex: 0 0 9.5rem;
+  }
+
+  .call-controls {
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.375rem 0.625rem;
   }
 }
 
@@ -2062,12 +2068,28 @@ const onExtraClick = (event: MouseEvent) => {
 }
 
 @media (min-width: 768px) {
+  .call-screen .call-control {
+    flex: 0 1 5.5rem;
+  }
+
   .call-screen .call-control--more {
     display: none;
   }
 
   .call-screen .call-controls-extra {
     display: contents;
+  }
+}
+
+@media (max-height: 519.98px) {
+  .call-screen .call-control > span {
+    display: none;
+  }
+
+  .call-screen .call-control-button {
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: 14px !important;
   }
 }
 

@@ -658,7 +658,7 @@ defineExpose({
             <!-- Notice when another member shares whiteboard in parallel -->
             <div
               v-if="otherWhiteboards.length > 0"
-              class="absolute top-3 start-1/2 -translate-x-1/2 z-20 pointer-events-auto flex items-center gap-2 px-3 py-1.5 rounded-full bg-indigo-950/80 border border-indigo-500/40 backdrop-blur-md shadow-lg text-indigo-200 text-xs select-none"
+              class="absolute top-3 left-1/2 -translate-x-1/2 max-w-[calc(100%-2rem)] z-20 pointer-events-auto flex items-center gap-2 px-3 py-1.5 rounded-full bg-indigo-950/80 border border-indigo-500/40 backdrop-blur-md shadow-lg text-indigo-200 text-xs select-none"
             >
               <CallIcon name="whiteboard" class="size-3.5 text-indigo-400" />
               <span>{{ t("chat.call.stage.alsoSharingWhiteboard", { name: nameOf(otherWhiteboards[0]) }) }}</span>

@@ -108,7 +108,7 @@ const hasWhiteboard = (p: Participant) => !!p.whiteboard?.getVideoTracks().lengt
             type="button"
             :aria-label="t('chat.call.stage.showScreenInMain', { name: nameOf(p) })"
             :aria-pressed="activeKey === screenKey(p.id)"
-            class="inline-flex size-8 items-center justify-center rounded-lg text-emerald-400 transition-colors hover:bg-white/10"
+            class="inline-flex size-10 sm:size-8 items-center justify-center rounded-lg text-emerald-400 transition-colors hover:bg-white/10"
             :class="[focusRing, activeKey === screenKey(p.id) && 'bg-emerald-500/20 ring-1 ring-emerald-400/60']"
             data-testid="call-participant-screen"
             @click="emit('select', screenKey(p.id))"
@@ -120,7 +120,7 @@ const hasWhiteboard = (p: Participant) => !!p.whiteboard?.getVideoTracks().lengt
             type="button"
             :aria-label="t('chat.call.stage.showWhiteboardInMain', { name: nameOf(p) })"
             :aria-pressed="activeKey === whiteboardKey(p.id)"
-            class="inline-flex size-8 items-center justify-center rounded-lg text-indigo-400 transition-colors hover:bg-white/10"
+            class="inline-flex size-10 sm:size-8 items-center justify-center rounded-lg text-indigo-400 transition-colors hover:bg-white/10"
             :class="[focusRing, activeKey === whiteboardKey(p.id) && 'bg-indigo-500/20 ring-1 ring-indigo-400/60']"
             data-testid="call-participant-whiteboard"
             @click="emit('select', whiteboardKey(p.id))"
@@ -131,7 +131,7 @@ const hasWhiteboard = (p: Participant) => !!p.whiteboard?.getVideoTracks().lengt
             <span
               role="img"
               :aria-label="p.media.audio ? t('chat.call.micOn') : t('chat.call.muted')"
-              class="inline-flex size-8 items-center justify-center"
+              class="inline-flex size-10 sm:size-8 items-center justify-center"
               :class="!p.media.audio && 'text-red-400'"
             >
               <CallIcon :name="p.media.audio ? 'mic' : 'micOff'" class="size-5" />
@@ -140,7 +140,7 @@ const hasWhiteboard = (p: Participant) => !!p.whiteboard?.getVideoTracks().lengt
               type="button"
               :aria-label="t('chat.call.stage.showNameInMain', { name: nameOf(p) })"
               :aria-pressed="activeKey === p.id"
-              class="inline-flex size-8 items-center justify-center rounded-lg transition-colors hover:bg-white/10"
+              class="inline-flex size-10 sm:size-8 items-center justify-center rounded-lg transition-colors hover:bg-white/10"
               :class="[focusRing, !p.media.video && 'text-red-400', activeKey === p.id && 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/60']"
               data-testid="call-participant-camera"
               @click="emit('select', p.id)"
