@@ -83,6 +83,21 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (searchTimeout) clearTimeout(searchTimeout);
 });
+
+const selectButtonPt = {
+  root: { class: "flex w-full gap-1 rounded-xl! bg-chat-surface/80! p-1!" },
+  pcToggleButton: {
+    root: ({ context }: { context: { active?: boolean } }) => ({
+      class: [
+        "flex-1 h-8! rounded-lg! border-0! text-sm font-medium transition-all duration-150",
+        context.active
+          ? "bg-chat-background! text-chat-foreground! shadow-xs!"
+          : "bg-transparent! text-chat-muted! hover:text-chat-foreground!",
+      ],
+    }),
+    label: { class: "truncate" },
+  },
+};
 </script>
 
 <template>
@@ -93,7 +108,7 @@ onBeforeUnmount(() => {
     <ChatListSearch v-model="searchText" class="shrink-0" />
 
     <div class="flex w-full flex-1 flex-col overflow-hidden">
-      <div class="flex w-full shrink-0 items-center px-4 pt-4 pb-1">
+      <div class="flex w-full shrink-0 items-center px-4 pt-3 pb-1">
         <SelectButton
           :model-value="activeFilter || null"
           :options="filters"
@@ -102,7 +117,7 @@ onBeforeUnmount(() => {
           :allow-empty="false"
           :aria-label="t('filters.label')"
           class="w-full"
-          :pt="{ root: { class: 'rounded-xl! bg-chat-surface! p-1!' }, pcToggleButton: { root: { class: 'flex-1 h-9! rounded-lg! border-0!' } } }"
+          :pt="selectButtonPt"
           @update:model-value="(key) => setFilter(key)"
         />
       </div>
