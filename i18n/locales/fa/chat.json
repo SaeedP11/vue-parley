@@ -220,7 +220,10 @@
         "viewScreen": "مشاهده صفحه",
         "viewWhiteboard": "مشاهده تخته سفید",
         "viewCamera": "مشاهده دوربین",
-        "alsoSharingWhiteboard": "{name} نیز در حال اشتراک تخته سفید است"
+        "alsoSharingWhiteboard": "{name} نیز در حال اشتراک تخته سفید است",
+        "onStage": "در نمای اصلی",
+        "prevMedia": "رسانه قبلی",
+        "nextMedia": "رسانه بعدی"
       },
       "controls": {
         "enableSound": "برای روشن کردن صدا ضربه بزنید",

@@ -104,6 +104,23 @@ export function useCallMain(session: CallSession, featuredId: () => string | und
     s.key = next;
     s.picked = true;
   };
+
+  /** All selectable stream keys in deterministic order: screens, whiteboards, then member cameras. */
+  const mediaKeys = computed<string[]>(() => [
+    ...presenters.value.map((p) => screenKey(p.id)),
+    ...whiteboardPresenters.value.map((p) => whiteboardKey(p.id)),
+    ...participants.value.map((p) => p.id),
+  ]);
+
+  /** Cycles the main view to the next or previous active media stream. */
+  const stepMain = (delta: 1 | -1) => {
+    const list = mediaKeys.value;
+    if (list.length <= 1) return;
+    const idx = s.key ? list.indexOf(s.key) : -1;
+    const nextIdx = idx === -1 ? 0 : (idx + delta + list.length) % list.length;
+    pick(list[nextIdx]!);
+  };
+
   return {
     key,
     presenters,
@@ -112,6 +129,8 @@ export function useCallMain(session: CallSession, featuredId: () => string | und
     whiteboardOwner,
     person,
     activePresentations,
+    mediaKeys,
     pick,
+    stepMain,
   };
 }

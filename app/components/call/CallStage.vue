@@ -156,29 +156,28 @@ const pointerUp = (event: PointerEvent) => {
   pinch = undefined;
 };
 
-// --- Screen share & Whiteboard: each shared media is its own tile; one may take the main view ---
+// --- Screen share & Whiteboard: each shared media is its own tile; all active streams stay listed ---
 const screenTiles = computed(() =>
-  presenters.value.filter(
-    (person) => !(screenOwner.value && person.id === screenOwner.value.id) && !!person.screen?.getVideoTracks().length,
-  ),
+  presenters.value.filter((person) => !!person.screen?.getVideoTracks().length),
 );
 const whiteboardTiles = computed(() =>
-  whiteboardPresenters.value.filter(
-    (person) =>
-      !(whiteboardOwner.value && person.id === whiteboardOwner.value.id) &&
-      !!person.whiteboard?.getVideoTracks().length,
-  ),
+  whiteboardPresenters.value.filter((person) => !!person.whiteboard?.getVideoTracks().length),
 );
 watch(main.key, resetZoom);
 
-const thumbnails = computed(() => {
-  const others = showScreen.value
-    ? participants.value
-    : participants.value.filter((person) => person.id !== mainTile.value?.id);
-  return [...others].sort((a, b) => Number(b.isSelf) - Number(a.isSelf));
-});
+const thumbnails = computed(() =>
+  [...participants.value].sort((a, b) => Number(b.isSelf) - Number(a.isSelf)),
+);
 
 const mediaFilter = ref<"all" | "presentations" | "members">("all");
+const presentationsCount = computed(() => screenTiles.value.length + whiteboardTiles.value.length);
+const totalMediaCount = computed(() => presentationsCount.value + thumbnails.value.length);
+const hasMediaList = computed(() => presentationsCount.value > 0 || participants.value.length > 1);
+
+watch(presentationsCount, (count) => {
+  if (count === 0 && mediaFilter.value === "presentations") mediaFilter.value = "all";
+});
+
 const hasTileScreen = (tile?: Tile) =>
   tile ? (tile.isSelf ? media.isScreenSharing.value : !!tile.screen?.getVideoTracks().length) : false;
 const hasTileWhiteboard = (tile?: Tile) =>
@@ -196,6 +195,9 @@ const displayedWhiteboardTiles = computed(() =>
 );
 const displayedThumbnails = computed(() =>
   mediaFilter.value === "presentations" ? [] : thumbnails.value,
+);
+const displayedMediaCount = computed(
+  () => displayedScreenTiles.value.length + displayedWhiteboardTiles.value.length + displayedThumbnails.value.length,
 );
 
 // One flip at a time: a second tap mid-flip would race the first for the camera.
@@ -330,6 +332,16 @@ const extraLit = computed(
 );
 onClickOutside(extraPanel, () => (moreOpen.value = false), { ignore: [moreButton] });
 onKeyStroke("Escape", () => (moreOpen.value = false));
+onKeyStroke("[", (event) => {
+  if (!event.altKey) return;
+  event.preventDefault();
+  main.stepMain(-1);
+});
+onKeyStroke("]", (event) => {
+  if (!event.altKey) return;
+  event.preventDefault();
+  main.stepMain(1);
+});
 // Only the stage's own items close the menu; a host control may anchor a popover to its button.
 const onExtraClick = (event: MouseEvent) => {
   if ((event.target as HTMLElement).closest("[data-testid^='call-stage-']")) moreOpen.value = false;
@@ -430,6 +442,28 @@ const onExtraClick = (event: MouseEvent) => {
             <CallIcon name="videocam" class="size-4 shrink-0" />
             <span>{{ t("chat.call.stage.speakerCamera") }}</span>
           </button>
+          <div v-if="main.mediaKeys.value.length > 1" class="call-presentation-nav">
+            <button
+              type="button"
+              class="call-presentation-nav-btn"
+              :title="t('chat.call.stage.prevMedia')"
+              :aria-label="t('chat.call.stage.prevMedia')"
+              data-testid="call-stage-prev-media"
+              @click.stop="main.stepMain(-1)"
+            >
+              <CallIcon name="chevronLeft" class="size-4 rtl:rotate-180" />
+            </button>
+            <button
+              type="button"
+              class="call-presentation-nav-btn"
+              :title="t('chat.call.stage.nextMedia')"
+              :aria-label="t('chat.call.stage.nextMedia')"
+              data-testid="call-stage-next-media"
+              @click.stop="main.stepMain(1)"
+            >
+              <CallIcon name="chevronRight" class="size-4 rtl:rotate-180" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -543,56 +577,71 @@ const onExtraClick = (event: MouseEvent) => {
       </div>
     </div>
 
-    <template v-if="thumbnails.length || screenTiles.length || whiteboardTiles.length">
-      <div v-if="thumbnails.length" class="call-others-title">
+    <template v-if="hasMediaList">
+      <div class="call-others-title">
         <div class="call-others-title-main">
           <h2>{{ t("chat.call.stage.others") }}</h2>
           <span>{{ t("chat.call.stage.peopleCount", { count: n(thumbnails.length) }) }}</span>
         </div>
         <!-- Media stream filter tabs when presentations exist -->
-        <div v-if="screenTiles.length || whiteboardTiles.length" class="call-media-filter" role="tablist">
+        <div v-if="presentationsCount > 0" class="call-media-filter" role="tablist">
           <button
             type="button"
             class="call-media-filter-btn"
             :class="{ 'call-media-filter-btn--active': mediaFilter === 'all' }"
+            data-testid="call-media-filter-all"
             @click="mediaFilter = 'all'"
           >
-            {{ t("chat.call.stage.allMedia") }} ({{ screenTiles.length + whiteboardTiles.length + thumbnails.length }})
+            {{ t("chat.call.stage.allMedia") }} ({{ n(totalMediaCount) }})
           </button>
           <button
             type="button"
             class="call-media-filter-btn"
             :class="{ 'call-media-filter-btn--active': mediaFilter === 'presentations' }"
+            data-testid="call-media-filter-presentations"
             @click="mediaFilter = 'presentations'"
           >
             <CallIcon name="presentToAll" class="size-3 text-emerald-400" />
-            {{ t("chat.call.stage.presentations") }} ({{ screenTiles.length + whiteboardTiles.length }})
+            {{ t("chat.call.stage.presentations") }} ({{ n(presentationsCount) }})
           </button>
           <button
             type="button"
             class="call-media-filter-btn"
             :class="{ 'call-media-filter-btn--active': mediaFilter === 'members' }"
+            data-testid="call-media-filter-members"
             @click="mediaFilter = 'members'"
           >
             <CallIcon name="group" class="size-3" />
-            {{ t("chat.call.stage.members") }} ({{ thumbnails.length }})
+            {{ t("chat.call.stage.members") }} ({{ n(thumbnails.length) }})
           </button>
         </div>
       </div>
 
-      <div class="call-others" :class="displayedThumbnails.length + displayedScreenTiles.length + displayedWhiteboardTiles.length > 2 && 'call-others--scroll'">
+      <div class="call-others" :class="displayedMediaCount > 2 && 'call-others--scroll'">
+        <div
+          v-if="mediaFilter === 'all' && (displayedScreenTiles.length || displayedWhiteboardTiles.length)"
+          class="call-others-section-label hidden md:flex"
+        >
+          <span>{{ t("chat.call.stage.presentations") }}</span>
+          <span>{{ n(displayedScreenTiles.length + displayedWhiteboardTiles.length) }}</span>
+        </div>
+
         <!-- Screen Tiles -->
         <article
           v-for="tile in displayedScreenTiles"
           :key="screenKey(tile.id)"
           :data-id="tile.id"
           class="call-tile call-tile--screen"
+          :class="isTileScreenInMain(tile) && 'call-tile--active'"
           data-testid="call-stage-screen-tile"
         >
           <CallStageVideo :stream="tile.screen" />
           <span class="call-tile-type-badge call-tile-type-badge--screen">
             <CallIcon name="presentToAll" class="size-3.5" />
             {{ t("chat.call.stage.shareScreen") }}
+          </span>
+          <span v-if="isTileScreenInMain(tile)" class="call-tile-onstage" data-testid="call-tile-onstage">
+            {{ t("chat.call.stage.onStage") }}
           </span>
           <div class="call-tile-footer">
             <span class="call-name">{{ t("chat.call.stage.screenTile", { name: nameOf(tile) }) }}</span>
@@ -601,8 +650,18 @@ const onExtraClick = (event: MouseEvent) => {
             type="button"
             class="call-tile-pick"
             :aria-label="t('chat.call.stage.showScreenInMain', { name: nameOf(tile) })"
+            :aria-pressed="isTileScreenInMain(tile)"
             @click="pickMain(screenKey(tile.id))"
           />
+          <button
+            type="button"
+            class="call-tile-zoom"
+            :aria-label="t('chat.call.stage.tileFullscreen', { name: t('chat.call.stage.screenTile', { name: nameOf(tile) }) })"
+            data-testid="call-stage-tile-fullscreen"
+            @click.stop="tileFullscreen"
+          >
+            <CallIcon name="fullscreen" class="size-4" />
+          </button>
         </article>
 
         <!-- Whiteboard Tiles -->
@@ -611,12 +670,16 @@ const onExtraClick = (event: MouseEvent) => {
           :key="whiteboardKey(tile.id)"
           :data-id="tile.id"
           class="call-tile call-tile--whiteboard"
+          :class="isTileWhiteboardInMain(tile) && 'call-tile--active'"
           data-testid="call-stage-whiteboard-tile"
         >
           <CallStageVideo :stream="tile.whiteboard" />
           <span class="call-tile-type-badge call-tile-type-badge--whiteboard">
             <CallIcon name="whiteboard" class="size-3.5" />
             {{ t("chat.call.stage.whiteboard") }}
+          </span>
+          <span v-if="isTileWhiteboardInMain(tile)" class="call-tile-onstage" data-testid="call-tile-onstage">
+            {{ t("chat.call.stage.onStage") }}
           </span>
           <div class="call-tile-footer">
             <span class="call-name">{{ t("chat.call.stage.whiteboardTile", { name: nameOf(tile) }) }}</span>
@@ -625,9 +688,27 @@ const onExtraClick = (event: MouseEvent) => {
             type="button"
             class="call-tile-pick"
             :aria-label="t('chat.call.stage.showWhiteboardInMain', { name: nameOf(tile) })"
+            :aria-pressed="isTileWhiteboardInMain(tile)"
             @click="pickMain(whiteboardKey(tile.id))"
           />
+          <button
+            type="button"
+            class="call-tile-zoom"
+            :aria-label="t('chat.call.stage.tileFullscreen', { name: t('chat.call.stage.whiteboardTile', { name: nameOf(tile) }) })"
+            data-testid="call-stage-tile-fullscreen"
+            @click.stop="tileFullscreen"
+          >
+            <CallIcon name="fullscreen" class="size-4" />
+          </button>
         </article>
+
+        <div
+          v-if="mediaFilter === 'all' && (displayedScreenTiles.length || displayedWhiteboardTiles.length) && displayedThumbnails.length"
+          class="call-others-section-label hidden md:flex"
+        >
+          <span>{{ t("chat.call.stage.members") }}</span>
+          <span>{{ n(displayedThumbnails.length) }}</span>
+        </div>
 
         <!-- Participant Member Tiles with Multi-Stream Switchers -->
         <article
@@ -635,7 +716,7 @@ const onExtraClick = (event: MouseEvent) => {
           :key="tile.id"
           :data-id="tile.id"
           class="call-tile"
-          :class="!cameraOn(tile) && 'call-tile--off'"
+          :class="[!cameraOn(tile) && 'call-tile--off', isTileCameraInMain(tile) && 'call-tile--active']"
         >
           <CallStageVideo v-if="cameraOn(tile)" :stream="streamOf(tile)" :mirrored="isMirrored(tile)" />
           <template v-else>
@@ -659,7 +740,11 @@ const onExtraClick = (event: MouseEvent) => {
           </div>
 
           <!-- Multi-media quick switchers on member card -->
-          <div v-if="hasTileScreen(tile) || hasTileWhiteboard(tile)" class="call-tile-media-dock">
+          <div
+            v-if="hasTileScreen(tile) || hasTileWhiteboard(tile)"
+            class="call-tile-media-dock"
+            data-testid="call-tile-media-dock"
+          >
             <button
               type="button"
               class="call-tile-media-btn call-tile-media-btn--camera"
@@ -694,6 +779,10 @@ const onExtraClick = (event: MouseEvent) => {
             </button>
           </div>
 
+          <span v-else-if="isTileCameraInMain(tile)" class="call-tile-onstage" data-testid="call-tile-onstage">
+            {{ t("chat.call.stage.onStage") }}
+          </span>
+
           <div class="call-tile-footer">
             <span class="call-name">{{ nameOf(tile) }}</span>
             <span class="call-mic" :class="!micOn(tile) && 'call-mic--off'">
@@ -704,6 +793,7 @@ const onExtraClick = (event: MouseEvent) => {
             type="button"
             class="call-tile-pick"
             :aria-label="t('chat.call.stage.showNameInMain', { name: nameOf(tile) })"
+            :aria-pressed="isTileCameraInMain(tile)"
             @click="pickMain(tile.id)"
           />
           <button
@@ -1436,17 +1526,79 @@ const onExtraClick = (event: MouseEvent) => {
 .call-tile-media-dock {
   position: absolute;
   top: 0.5rem;
-  inset-inline-end: 0.5rem;
-  z-index: 2;
+  inset-inline-start: 0.5rem;
+  z-index: 4;
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  background: rgba(13, 21, 39, 0.75);
+  background: rgba(13, 21, 39, 0.78);
   backdrop-filter: blur(6px);
   padding: 0.2rem;
   border-radius: 0.5rem;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   pointer-events: auto;
+}
+
+.call-tile--active {
+  outline: 2px solid #38bdf8;
+  outline-offset: -2px;
+  box-shadow: 0 0 0 1px rgb(56 189 248 / 0.35);
+}
+
+.call-tile-onstage {
+  position: absolute;
+  top: 0.5rem;
+  inset-inline-end: 2.35rem;
+  z-index: 2;
+  padding: 0.2rem 0.45rem;
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #e0f2fe;
+  background: rgba(2, 132, 199, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 0.375rem;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+.call-others-section-label {
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.25rem 0.25rem 0;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.call-presentation-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-inline-start: 0.25rem;
+  padding-inline-start: 0.375rem;
+  border-inline-start: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.call-presentation-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.call-presentation-nav-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
 }
 
 .call-tile-media-btn {

@@ -10,6 +10,7 @@ import CallParticipants from "./CallParticipants.vue";
 import CallStage, { type CallStageAction } from "./CallStage.vue";
 import CallStageMini from "./CallStageMini.vue";
 import WhiteboardDialog from "../whiteboard/WhiteboardDialog.vue";
+import { useCallMain } from "~/composables/call/useCallMain";
 
 /** The running call: `CallStage` on screen, `CallStageMini` while minimized. */
 const props = defineProps<{
@@ -74,6 +75,13 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
 const peopleOpen = ref(false);
 const whiteboardOpen = ref(false);
+const mainView = computed(() =>
+  callStore.session ? useCallMain(callStore.session, () => stage.value.featuredId) : null,
+);
+const onSelectParticipantMedia = (key: string) => {
+  mainView.value?.pick(key);
+  peopleOpen.value = false;
+};
 
 watch(
   () => callStore.isActive,
@@ -137,7 +145,12 @@ const onStopWhiteboardStream = () => {
     :before-end="stage.beforeEnd"
   />
 
-  <CallParticipants v-model:visible="peopleOpen" :participants="participants" />
+  <CallParticipants
+    v-model:visible="peopleOpen"
+    :participants="participants"
+    :active-key="mainView?.key.value"
+    @select="onSelectParticipantMedia"
+  />
   <WhiteboardDialog
     v-if="callStore.session"
     v-model:visible="whiteboardOpen"

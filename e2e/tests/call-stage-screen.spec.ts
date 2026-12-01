@@ -79,7 +79,7 @@ test("alone in a call, the presenter can move their screen out of the main view 
   await stage.getByRole("button", { name: "Show Alice in the main view" }).click();
   const screenTile = stage.getByTestId("call-stage-screen-tile");
   await expect(screenTile).toBeVisible();
-  await expect(stage.locator(".call-others-title")).toHaveCount(0);
+  await expect(stage.locator(".call-others-title")).toHaveCount(1);
 
   await screenTile.getByRole("button", { name: "Show Alice's screen in the main view" }).click();
   await expect(stage.getByTestId("call-stage-screen")).toBeVisible();
@@ -118,19 +118,19 @@ test("two people share their screens at once: one in the main view, the other as
   await expect(stage.locator(".call-main-footer")).toContainText("Alice's screen", { timeout: 20_000 });
   await bob!.getByTestId("call-stage-screen-share").click();
 
-  // The newer share takes the main view; Alice's own stays reachable as a tile.
+  // The newer share takes the main view; both shares stay listed in the media strip.
   await expect(stage.locator(".call-main-footer")).toContainText("Bob's screen", { timeout: 20_000 });
   await expect.poll(() => frameWidth(stage.getByTestId("call-stage-screen").locator("video"))).toBeGreaterThan(0);
   const tiles = stage.getByTestId("call-stage-screen-tile");
-  await expect(tiles).toHaveCount(1);
-  await tiles.getByRole("button", { name: "Show Alice's screen in the main view" }).click();
+  await expect(tiles).toHaveCount(2);
+  await tiles.filter({ hasText: "Alice" }).getByRole("button", { name: "Show Alice's screen in the main view" }).click();
   await expect(stage.locator(".call-main-footer")).toContainText("Alice's screen");
-  await expect(tiles).toHaveCount(1);
-  await expect.poll(() => frameWidth(tiles.locator("video"))).toBeGreaterThan(0);
+  await expect(tiles).toHaveCount(2);
+  await expect.poll(() => frameWidth(tiles.filter({ hasText: "Bob" }).locator("video"))).toBeGreaterThan(0);
 
   // What the user put in the main view stays there when another share starts or stops.
   await bob!.getByTestId("call-stage-screen-share").click();
-  await expect(tiles).toHaveCount(0);
+  await expect(tiles).toHaveCount(1);
   await expect(stage.locator(".call-main-footer")).toContainText("Alice's screen");
 });
 
@@ -183,4 +183,24 @@ test("parallel screen share and whiteboard: dock and media tabs allow switching 
   // Switch back to Alice's screen using the dock tab
   await tabs.filter({ hasText: "Alice" }).click();
   await expect(stage.locator(".call-main-footer")).toContainText("Alice's screen");
+
+  // Media filter tabs show accurate counts and filter tiles
+  await expect(stage.getByTestId("call-media-filter-all")).toContainText("(4)");
+  await expect(stage.getByTestId("call-media-filter-presentations")).toContainText("(2)");
+  await expect(stage.getByTestId("call-media-filter-members")).toContainText("(2)");
+
+  await stage.getByTestId("call-media-filter-presentations").click();
+  await expect(stage.getByTestId("call-stage-screen-tile")).toHaveCount(2);
+
+  await stage.getByTestId("call-media-filter-members").click();
+  await expect(stage.getByTestId("call-stage-screen-tile")).toHaveCount(0);
+
+  // Quick-switcher dock on member card is clickable (not blocked by tile-pick or tile-zoom)
+  const bobCard = stage.locator(".call-others .call-tile", { hasText: "Bob" }).first();
+  await bobCard.getByTestId("call-tile-media-dock").getByRole("button", { name: "View camera" }).click();
+  await expect(stage.locator(".call-main-footer")).toContainText("Bob");
+
+  // Prev/Next navigation cycles back to a presentation
+  await stage.getByTestId("call-stage-next-media").click();
+  await expect(stage.locator(".call-main-footer")).toContainText("screen");
 });

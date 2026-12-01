@@ -220,7 +220,10 @@
         "viewScreen": "View screen",
         "viewWhiteboard": "View whiteboard",
         "viewCamera": "View camera",
-        "alsoSharingWhiteboard": "{name} is also sharing a whiteboard"
+        "alsoSharingWhiteboard": "{name} is also sharing a whiteboard",
+        "onStage": "On Stage",
+        "prevMedia": "Previous media",
+        "nextMedia": "Next media"
       },
       "controls": {
         "enableSound": "Tap to turn on sound",

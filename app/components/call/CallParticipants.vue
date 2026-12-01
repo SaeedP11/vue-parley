@@ -10,12 +10,14 @@ import Drawer from "primevue/drawer";
 import useLocalI18n, { useDirection } from "~/composables/useLocalI18n";
 import { chat } from "@i18n/locales";
 import type { Participant } from "~/composables/call/session";
+import { screenKey, whiteboardKey } from "~/composables/call/useCallMain";
 import CallButton from "./CallButton.vue";
 import CallIcon from "./CallIcon.vue";
 import { callButtonDt, callDrawerDt, focusRing } from "./tokens";
 import { avatarToneStyle, nameInitials } from "~/utils/avatar";
 
-defineProps<{ participants: Participant[] }>();
+defineProps<{ participants: Participant[]; activeKey?: string }>();
+const emit = defineEmits<{ select: [key: string] }>();
 const visible = defineModel<boolean>("visible", { default: false });
 
 const { t } = useLocalI18n(chat);
@@ -99,41 +101,52 @@ const hasWhiteboard = (p: Participant) => !!p.whiteboard?.getVideoTracks().lengt
             {{ statusOf(p) }}
           </p>
         </div>
-        <!-- Dedicated media indicators -->
-        <span class="flex shrink-0 items-center gap-x-1.5 text-neutral-300">
-          <span
+        <!-- Dedicated media switchers & indicators -->
+        <span class="flex shrink-0 items-center gap-x-1 text-neutral-300">
+          <button
             v-if="hasScreen(p)"
-            role="img"
-            :aria-label="t('chat.call.stage.screenTile', { name: nameOf(p) })"
-            class="text-emerald-400"
+            type="button"
+            :aria-label="t('chat.call.stage.showScreenInMain', { name: nameOf(p) })"
+            :aria-pressed="activeKey === screenKey(p.id)"
+            class="inline-flex size-8 items-center justify-center rounded-lg text-emerald-400 transition-colors hover:bg-white/10"
+            :class="[focusRing, activeKey === screenKey(p.id) && 'bg-emerald-500/20 ring-1 ring-emerald-400/60']"
             data-testid="call-participant-screen"
+            @click="emit('select', screenKey(p.id))"
           >
             <CallIcon name="presentToAll" class="size-5" />
-          </span>
-          <span
+          </button>
+          <button
             v-if="hasWhiteboard(p)"
-            role="img"
-            :aria-label="t('chat.call.stage.whiteboardTile', { name: nameOf(p) })"
-            class="text-indigo-400"
+            type="button"
+            :aria-label="t('chat.call.stage.showWhiteboardInMain', { name: nameOf(p) })"
+            :aria-pressed="activeKey === whiteboardKey(p.id)"
+            class="inline-flex size-8 items-center justify-center rounded-lg text-indigo-400 transition-colors hover:bg-white/10"
+            :class="[focusRing, activeKey === whiteboardKey(p.id) && 'bg-indigo-500/20 ring-1 ring-indigo-400/60']"
             data-testid="call-participant-whiteboard"
+            @click="emit('select', whiteboardKey(p.id))"
           >
             <CallIcon name="whiteboard" class="size-5" />
-          </span>
+          </button>
           <template v-if="p.media">
             <span
               role="img"
               :aria-label="p.media.audio ? t('chat.call.micOn') : t('chat.call.muted')"
+              class="inline-flex size-8 items-center justify-center"
               :class="!p.media.audio && 'text-red-400'"
             >
               <CallIcon :name="p.media.audio ? 'mic' : 'micOff'" class="size-5" />
             </span>
-            <span
-              role="img"
-              :aria-label="p.media.video ? t('chat.call.cameraOn') : t('chat.call.cameraOff')"
-              :class="!p.media.video && 'text-red-400'"
+            <button
+              type="button"
+              :aria-label="t('chat.call.stage.showNameInMain', { name: nameOf(p) })"
+              :aria-pressed="activeKey === p.id"
+              class="inline-flex size-8 items-center justify-center rounded-lg transition-colors hover:bg-white/10"
+              :class="[focusRing, !p.media.video && 'text-red-400', activeKey === p.id && 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/60']"
+              data-testid="call-participant-camera"
+              @click="emit('select', p.id)"
             >
               <CallIcon :name="p.media.video ? 'videocam' : 'videocamOff'" class="size-5" />
-            </span>
+            </button>
           </template>
         </span>
       </li>
