@@ -2309,7 +2309,17 @@ const toggleMaximize = () => {
 
 // Global Keyboard Shortcuts
 useEventListener(window, "keydown", (e: KeyboardEvent) => {
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  if (!isWhiteboardInView.value) return;
+
+  const target = e.target;
+  if (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  ) {
+    return;
+  }
 
   if (e.code === "Space" && !isSpacePressed.value) {
     isSpacePressed.value = true;
