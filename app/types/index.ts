@@ -1,15 +1,5 @@
-/**
- * A WebRTC signalling payload: an SDP offer/answer, an ICE candidate, or a request for the
- * initiator to renegotiate. The same shape simple-peer uses, so clients on the previous,
- * simple-peer based build still interoperate.
- */
-export interface SignalData {
-  type?: "transceiverRequest" | "renegotiate" | "candidate" | RTCSdpType;
-  sdp?: string;
-  candidate?: RTCIceCandidateInit;
-  renegotiate?: boolean;
-  transceiverRequest?: { kind: string; init?: RTCRtpTransceiverInit };
-}
+import type { RoomConnectOptions, RoomOptions } from "livekit-client";
+import type { BaseKeyProvider } from "livekit-client";
 
 export type ThemeMode = "light" | "dark";
 
@@ -133,69 +123,67 @@ export interface ChatProvider {
 
 export type CallKind = "voice-call" | "video-call";
 
-export type CallMessage =
-  | {
-      type: "signal";
-      payload: {
-        signal: SignalData & { sdp: string };
-        from: string;
-        to: string;
-        name: string;
-      };
-    }
-  | { type: "join"; payload: { from: string; name: string } }
-  | {
-      type: "track_type";
-      payload: { from: string; types: { id: string; trackId?: string; type: TrackType }[] };
-    }
-  | {
-      type: "call";
-      payload: {
-        from: string;
-        name: string;
-        channel: string;
-        avatar?: string;
-      };
-    }
-  | {
-      type: "hangup";
-      payload: { from: string; channel: string; name?: string };
-    };
-
-export interface TurnConfig {
-  urls: string[];
-  username?: string;
-  credential?: string;
-  iceTransportPolicy?: "relay" | "all";
+export interface LiveKitTokenResult {
+  /** LiveKit server WebSocket URL (e.g. `wss://your-project.livekit.cloud`). */
+  url: string;
+  /** LiveKit participant access token (JWT). */
+  token: string;
 }
 
-export interface CallPublishOptions {
-  retain?: boolean;
+export interface CallE2EEOptions {
+  /** Shared passphrase or raw key material for LiveKit end-to-end encryption. */
+  sharedKey?: string | ArrayBuffer;
+  /** Custom LiveKit key provider; defaults to `ExternalE2EEKeyProvider` when `sharedKey` is set. */
+  keyProvider?: BaseKeyProvider;
+  /** Custom E2EE Web Worker; defaults to `livekit-client/e2ee-worker` when omitted. */
+  worker?: Worker;
 }
 
-export type Credential = {
-  ttl: number;
-  user: string;
-  pass: string;
-  urls: string[];
-};
+export interface CallDataOptions {
+  reliable?: boolean;
+  topic?: string;
+  destinationIdentities?: string[];
+}
+
+export interface CallDataMessage {
+  senderIdentity: string;
+  topic?: string;
+  payload: Uint8Array;
+  /** UTF-8 decoded text when the payload is valid text. */
+  text?: string;
+}
+
+export interface CallRpcInvocation {
+  callerIdentity: string;
+  payload: string;
+  responseTimeout: number;
+}
+
+export type CallRpcHandler = (data: CallRpcInvocation) => Promise<string>;
 
 export interface CallHandlers {
-  credential: Credential;
-  handleGenerateCred: () => Promise<void>;
-  publisher: (json: string) => Promise<void>;
-  subscriber: (
-    callback: (message: CallMessageSchema) => Promise<void>,
-  ) => Promise<number>;
-  unSubscriber: (id: number) => Promise<void>;
   /**
-   * "relay" (the default) sends media only through the TURN servers in `credential`. "all" also
-   * allows direct connections, and works without TURN servers (e.g. on a LAN or in tests).
+   * Fetches the LiveKit server URL and participant token for joining conversation `channelId`.
    */
-  iceTransportPolicy?: RTCIceTransportPolicy;
-  /** Logs signalling and peer events to the console. */
+  getToken: (channelId: string) => Promise<LiveKitTokenResult>;
+  /** Optional LiveKit `RoomOptions` (e.g. `adaptiveStream`, `dynacast`, `publishDefaults`). */
+  roomOptions?: RoomOptions;
+  /** Optional LiveKit `RoomConnectOptions` (e.g. `autoSubscribe`, `rtcConfig`). */
+  connectOptions?: RoomConnectOptions;
+  /** Optional end-to-end encryption configuration. */
+  e2ee?: CallE2EEOptions;
+  /**
+   * Optional hook invoked when this client starts or ends a call, allowing hosts to
+   * broadcast ongoing call state to members outside the LiveKit room.
+   */
+  onCallStateChange?: (event: {
+    channelId: string;
+    active: boolean;
+    video: boolean;
+  }) => void | Promise<void>;
+  /** Logs LiveKit room, track, data, and media events to the console. */
   debug?: boolean;
-  /** Most participants in one call, counting each device or tab. Default 4, minimum 2. */
+  /** Most participants in one call. Default 4, minimum 2. */
   maxParticipants?: number;
 }
 
@@ -314,85 +302,6 @@ export interface ProfileHandlers {
 
 // A plain object rather than a `const enum`, which consumers compiling with isolatedModules or
 // erasableSyntaxOnly can't use from a .d.ts.
-export const CallMessageType = {
-  Signal: "signal",
-  Join: "join",
-  TrackType: "track_type",
-  Call: "call",
-  Hangup: "hangup",
-  Presence: "presence",
-} as const;
-export type CallMessageType = (typeof CallMessageType)[keyof typeof CallMessageType];
-
 export type TrackType = "webcam" | "screen" | "audio" | "webcam_audio" | "whiteboard";
-
-export type CallMessageSchema =
-  | {
-      type: typeof CallMessageType.Signal;
-      payload: {
-        signal: SignalData & { sdp: string };
-        from: string;
-        to: string;
-        name: string;
-      };
-    }
-  | {
-      type: typeof CallMessageType.Join;
-      payload: {
-        from: string;
-        name: string;
-        /** The sender dropped its connection to you: discard yours to it and reconnect. */
-        restart?: boolean;
-        /**
-         * The one participant a `restart` is for. Others ignore it. Without it (older clients) the
-         * restart is for everyone.
-         */
-        to?: string;
-        /** When the sender entered the call (epoch ms); orders participants for the cap. */
-        joinedAt?: number;
-      };
-    }
-  | {
-      type: typeof CallMessageType.TrackType;
-      payload: {
-        from: string;
-        types: { id: string; trackId?: string; type: TrackType }[];
-        /** Whether the sender's microphone and camera are on. Absent from older clients. */
-        media?: CallMediaState;
-        joinedAt?: number;
-      };
-    }
-  | {
-      type: typeof CallMessageType.Call;
-      payload: {
-        from: string;
-        name: string;
-        channel: string;
-        avatar: string;
-        /** Whether the caller started a video call rather than a voice call. Absent from older clients. */
-        video?: boolean;
-      };
-    }
-  | {
-      type: typeof CallMessageType.Hangup;
-      payload: {
-        from: string;
-        channel: string;
-      };
-    }
-  | {
-      /**
-       * Sent by everyone in a call when they join and then every 15 seconds while they stay, so
-       * members outside it can tell a call is running and join it (`callStore.observeCall`).
-       */
-      type: typeof CallMessageType.Presence;
-      payload: {
-        from: string;
-        channel: string;
-        /** Whether the sender started it as a video call rather than a voice call. */
-        video: boolean;
-        joinedAt?: number;
-      };
-    };
 
 export type { MenuOption, MessageOptions } from "./components/menu-options";

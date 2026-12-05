@@ -1,6 +1,6 @@
 import { defineStore, acceptHMRUpdate } from "pinia";
 import { markRaw, ref, shallowRef } from "vue";
-import { CallMessageType, type CallHandlers, type CallMessageSchema } from "~/types";
+import type { CallHandlers } from "~/types";
 import type { CallSession } from "~/composables/call/session";
 import { maxParticipantsOf } from "~/composables/call/limits";
 import { useAppToast } from "~/composables/useAppToast";
@@ -123,21 +123,18 @@ export const useCallStore = defineStore("call-modal", () => {
   };
 
   /**
-   * Calls running in conversations, as heard from their signalling: channel → the signalling id
-   * of each participant → when they count as gone unless heard from again.
+   * Calls running in conversations, as reported by the host:
+   * channel → `{ count, video, until }`.
    */
   const ongoing = ref<
-    Record<string, Record<string, { until: number; video?: boolean; joinedAt?: number }>>
+    Record<string, { count: number; video?: boolean; until: number }>
   >({});
   let sweepTimer: ReturnType<typeof setInterval> | undefined;
 
   const sweep = () => {
     const now = Date.now();
-    for (const [channel, members] of Object.entries(ongoing.value)) {
-      for (const [from, member] of Object.entries(members)) {
-        if (member.until <= now) delete members[from];
-      }
-      if (!Object.keys(members).length) delete ongoing.value[channel];
+    for (const [channel, entry] of Object.entries(ongoing.value)) {
+      if (entry.until <= now) delete ongoing.value[channel];
     }
     if (!Object.keys(ongoing.value).length) {
       clearInterval(sweepTimer);
@@ -146,56 +143,39 @@ export const useCallStore = defineStore("call-modal", () => {
   };
 
   /**
-   * Feeds the store a call message heard on a conversation's channel, so the header can offer to
-   * join a call others are in. Hosts call it for every call message on every conversation the
-   * user belongs to, not only the open one. `channel` defaults to the payload's own (`join`,
-   * `signal` and `track_type` carry none). The user's own messages are ignored.
+   * Feeds the store ongoing-call state for a conversation so the header can offer to join a
+   * running LiveKit room.
    */
   const observeCall = (
-    message: CallMessageSchema,
-    channel = "channel" in message.payload ? message.payload.channel : undefined,
+    channel: string,
+    state: { active: boolean; count?: number; video?: boolean },
   ) => {
-    // Signalling ids are `<user id>:<suffix>`; `<user>:declined` is a ring turned down rather than
-    // someone leaving, and `<user>:ring` a host's ring sent before the caller's session is up.
-    const from = message.payload.from;
-    const [user, suffix] = from.split(":");
-    if (!channel || !user || user === profileStore.userId || suffix === "declined") return;
-
-    if (message.type === CallMessageType.Hangup) {
-      const members = ongoing.value[channel];
-      if (!members) return;
-      delete members[from];
-      delete members[`${user}:ring`];
-      if (!Object.keys(members).length) delete ongoing.value[channel];
+    if (!channel) return;
+    if (!state.active) {
+      delete ongoing.value[channel];
       return;
     }
-
-    const members = (ongoing.value[channel] ??= {});
-    // Three missed presence beats. A message other than presence also counts, for clients that
-    // send none.
-    const until = Date.now() + 45_000;
-    const presence = message.type === CallMessageType.Presence ? message.payload : null;
-    const video = presence ? presence.video : members[from]?.video;
-    const joinedAt = presence?.joinedAt ?? members[from]?.joinedAt;
-    members[from] = { until, video, joinedAt };
+    ongoing.value[channel] = {
+      count: Math.max(1, state.count ?? 1),
+      video: state.video,
+      until: Date.now() + 45_000,
+    };
     sweepTimer ??= setInterval(sweep, 5_000);
   };
 
   /**
    * The call others are in on conversation `id`, if any: whether it is a video call, how many are
-   * in it (a host's ring sent before the caller's session is up doesn't count), and whether that
-   * is as many as it takes.
+   * in it, and whether it has reached `maxParticipants`.
    */
   const ongoingCall = (id: string | null | undefined) => {
-    const members = id ? ongoing.value[id] : undefined;
-    if (!members || !Object.keys(members).length) return null;
-    const count = Object.keys(members).filter((from) => !from.endsWith(":ring")).length;
+    const entry = id ? ongoing.value[id] : undefined;
+    if (!entry) return null;
     const max = maxParticipantsOf(handlers);
     return {
-      video: Object.values(members).some((m) => m.video),
-      count,
+      video: !!entry.video,
+      count: entry.count,
       max,
-      full: count >= max,
+      full: entry.count >= max,
     };
   };
 

@@ -1,5 +1,5 @@
 import { nextTick, onMounted, onUnmounted, ref, watch, type Ref } from "vue";
-import type { RemoteStream } from "./peers";
+import type { RemoteStream } from "./session";
 
 export interface CallUiOptions {
   localStream: Ref<MediaStream | null>;

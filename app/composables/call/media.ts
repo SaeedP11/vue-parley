@@ -1,5 +1,7 @@
 import { computed, ref } from "vue";
-import type { TrackTypes } from "./signaling";
+import type { TrackType } from "~/types";
+
+export type TrackTypes = { id: string; trackId?: string; type: TrackType }[];
 
 export interface MediaOptions {
   /** Shows an error; `key` is a `chat.call.errors.*` translation key. */

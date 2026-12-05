@@ -103,5 +103,22 @@ export default function useCall({ layoutKey }: { layoutKey?: () => string } = {}
     remoteParents: ui.remoteParents,
     reattach: ui.reattach,
     retryPeer: session.retryPeer,
+    // LiveKit transport extras
+    room: session.room,
+    activeSpeakers: session.activeSpeakers,
+    isConnected: session.isConnected,
+    isReconnecting: session.isReconnecting,
+    isE2EEEnabled: session.isE2EEEnabled,
+    sendData: session.sendData,
+    onData: session.onData,
+    sendText: session.sendText,
+    sendFile: session.sendFile,
+    registerTextStreamHandler: session.registerTextStreamHandler,
+    registerByteStreamHandler: session.registerByteStreamHandler,
+    performRpc: session.performRpc,
+    registerRpcMethod: session.registerRpcMethod,
+    unregisterRpcMethod: session.unregisterRpcMethod,
+    setMetadata: session.setMetadata,
+    setAttributes: session.setAttributes,
   };
 }

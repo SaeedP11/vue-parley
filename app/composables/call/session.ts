@@ -1,9 +1,29 @@
-import { computed, effectScope, ref, watch } from "vue";
-import { nanoid } from "nanoid";
-import type { CallHandlers, CallMediaState, CallPhase, ParticipantStatus } from "~/types";
+import { computed, effectScope, markRaw, ref, shallowRef, watch } from "vue";
+import {
+  ConnectionState,
+  ExternalE2EEKeyProvider,
+  isE2EESupported,
+  Room,
+  RoomEvent,
+  Track,
+  type ByteStreamHandler,
+  type LocalTrackPublication,
+  type RemoteParticipant,
+  type RemoteTrack,
+  type RemoteTrackPublication,
+  type RoomOptions,
+  type TextStreamHandler,
+} from "livekit-client";
+import type {
+  CallDataMessage,
+  CallDataOptions,
+  CallHandlers,
+  CallMediaState,
+  CallPhase,
+  CallRpcHandler,
+  ParticipantStatus,
+} from "~/types";
 import { createLogger, readDebugFlag } from "~/utils/logger";
-import { createSignaling } from "./signaling";
-import { usePeers } from "./peers";
 import { useCallMedia } from "./media";
 import { byJoinOrder, maxParticipantsOf } from "./limits";
 
@@ -21,79 +41,58 @@ export interface CallSessionOptions {
 
 /** One person (or device) in the call, the user included. */
 export interface Participant {
-  /** Signalling id, `<user id>:<suffix>`. */
+  /** LiveKit participant identity (or local self identity). */
   id: string;
-  /** Two devices of one user are two participants with the same `userId`. */
+  /** User id associated with this participant. */
   userId: string;
   name: string;
   isSelf: boolean;
-  /** When they entered the call; undefined from older clients, which order last. */
+  /** When they entered the call (epoch ms). */
   joinedAt?: number;
-  /** Their mic and camera; undefined when unknown (an older client). */
+  /** Their mic and camera state. */
   media?: CallMediaState;
   camera?: MediaStream;
   screen?: MediaStream;
   whiteboard?: MediaStream;
   status: ParticipantStatus;
+  /** LiveKit-specific participant state. */
+  isSpeaking?: boolean;
+  metadata?: string;
+  attributes?: Readonly<Record<string, string>>;
+  isEncrypted?: boolean;
 }
 
-/** How often someone in a call says so to the members outside it. */
-export const PRESENCE_INTERVAL = 15_000;
-
-/**
- * A participant we have no working connection to and haven't heard from for this long has gone
- * (a closed tab, a lost network) without a hangup: three missed presence beats.
- */
-const SILENT_AFTER_MS = 45_000;
-
-/** Retries for a missing TURN credential, after 2s, 4s and 8s. */
-const CREDENTIAL_RETRIES = 3;
-
-const toIceUrl = (url: string) => (/^(stuns?|turns?):/.test(url) ? url : `turn:${url}`);
-
-/**
- * Each plain `turn:` URL also over TCP. Networks that block UDP leave a UDP-only TURN server
- * unreachable, and with the relay-only policy that means no candidate at all; the browser gathers
- * both transports at once, so UDP still wins wherever it works.
- */
-function withTcpFallback(urls: string[]) {
-  const out = new Set<string>();
-  for (const url of urls.map(toIceUrl)) {
-    out.add(url);
-    if (!url.startsWith("turn:") || /[?&]transport=tcp\b/i.test(url)) continue;
-    if (/[?&]transport=udp\b/i.test(url)) out.add(url.replace(/transport=udp\b/i, "transport=tcp"));
-    else out.add(`${url}${url.includes("?") ? "&" : "?"}transport=tcp`);
-  }
-  return [...out];
+export interface RemoteStream {
+  name: string;
+  stream: MediaStream;
 }
+
+const WHITEBOARD_TRACK_NAME = "whiteboard";
 
 const isMobile = () =>
   /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
   !!window.matchMedia?.("(max-width: 768px)").matches ||
-  // Tablets, iPadOS included (it reports itself as a Mac).
   (navigator.maxTouchPoints > 1 && !!window.matchMedia?.("(pointer: coarse)").matches);
 
 /**
- * One call, from joining to hanging up: signalling, peer connections and local media. It lives in
- * the call store, not in a component, so the call carries on while no call view is mounted.
+ * One LiveKit call session, from joining to hanging up: room connection, E2EE, media tracks,
+ * data channels, RPC, and participant state sync.
  */
 export function createCallSession(opts: CallSessionOptions) {
   const { handlers, channel } = opts;
-  // Watchers inside (e.g. deferred peers) belong to the call, not to whichever component
-  // happened to start it.
   const scope = effectScope(true);
 
-  // `localStorage["vue-parley:debug"] = "1"` turns the logs on in a host that didn't set `debug`.
   const debug = handlers.debug || readDebugFlag();
   const logger = createLogger("call", debug);
   const log = logger.debug;
 
-  // A fresh id per call, so rejoining never collides with our previous, stale peers.
-  const selfId = `${opts.self.id}:${nanoid()}`;
   const maxParticipants = maxParticipantsOf(handlers);
+  const joinedAt = Date.now();
+  const selfId = opts.self.id;
 
   let ended = false;
-  // Each problem is shown once per call, not once per peer or per retry.
+  let e2eeWorker: Worker | null = null;
+
   const notified = new Set<string>();
   const notifyOnce = (key: string) => {
     if (notified.has(key) || ended) return;
@@ -101,412 +100,614 @@ export function createCallSession(opts: CallSessionOptions) {
     opts.notify(key);
   };
 
-  /** When we entered the call: set once our media is ready, just before the first join. */
-  const joinedAt = ref<number | undefined>(undefined);
-  /** When each remote was last heard from, for dropping the ones that went silent. */
-  const lastHeard: Record<string, number> = {};
+  const room = shallowRef<Room | null>(null);
+  const isConnected = ref(false);
+  const isReconnecting = ref(false);
+  const isE2EEEnabled = ref(false);
+  const hadOthers = ref(false);
+  const finalPhase = ref<"full" | "ended" | null>(null);
+  const activeSpeakers = ref<string[]>([]);
 
-  const session = scope.run(() => {
-    const signaling = createSignaling(handlers, {
-      id: selfId,
-      name: opts.self.name,
-      joinedAt: () => joinedAt.value,
-    });
-    const media = useCallMedia({
-      notify: opts.notify,
-      isMobile,
-      onTrackAdded: (track, kind) => {
-        if (kind === "video") sendCamera(track);
-        else sendMicrophone(track);
-        void announceTracks();
-      },
-    });
-    const peers = usePeers({
-      selfId,
-      signaling,
-      localStream: media.localStream,
-      mediaReady: media.ready,
-      screenStream: media.screenStream,
-      whiteboardStream: media.whiteboardStream,
-      log,
-      onMissingConfig: () => retryCredential(),
-      onConnectionFailed: () => notifyOnce("chat.call.errors.connectionFailed"),
-      onRelayUnavailable: () => notifyOnce("chat.call.errors.callServerUnreachable"),
-      rtcConfig() {
-        const policy = handlers.iceTransportPolicy ?? "relay";
-        const cred = handlers.credential;
-        const iceServers: RTCIceServer[] = cred?.urls?.length
-          ? [{ urls: withTcpFallback(cred.urls), username: cred.user, credential: cred.pass }]
-          : [];
-        // Relay-only without a relay can never connect.
-        if (policy === "relay" && !iceServers.length) return null;
-        return { iceTransportPolicy: policy, iceServers };
-      },
-    });
-
-    /** Everyone in the call as we know it, the user first among equals, in join order. */
-    const participants = computed<Participant[]>(() => {
-      const self: Participant = {
-        id: selfId,
-        userId: opts.self.id,
-        name: opts.self.name(),
-        isSelf: true,
-        joinedAt: joinedAt.value,
-        media: { audio: media.isAudioOn.value, video: media.isVideoOn.value },
-        camera: media.localStream.value ?? undefined,
-        screen: media.screenStream.value ?? undefined,
-        whiteboard: media.whiteboardStream.value ?? undefined,
-        status: "connected",
-      };
-      const remotes = Object.entries(peers.remoteNames.value).map(
-        ([id, name]): Participant => ({
-          id,
-          userId: id.split(":")[0] ?? id,
-          name,
-          isSelf: false,
-          joinedAt: peers.remoteJoinedAt.value[id],
-          media: peers.remoteMedia.value[id],
-          camera: peers.remoteVideos.value[id]?.stream,
-          screen: peers.remoteScreens.value[id]?.stream,
-          whiteboard: peers.remoteWhiteboards.value[id]?.stream,
-          status: peers.peerStatus.value[id] ?? "connecting",
-        }),
-      );
-      return [self, ...remotes.sort(byJoinOrder)];
-    });
-
-    const participantCount = computed(() => participants.value.length);
-    const tileCount = computed(
-      () =>
-        (media.screenStream.value ? 1 : 0) +
-        (media.whiteboardStream.value ? 1 : 0) +
-        Object.keys(peers.remoteVideos.value).length +
-        Object.keys(peers.remoteScreens.value).length +
-        Object.keys(peers.remoteWhiteboards.value).length,
-    );
-
-    /** Set when the call is over, or we were turned away from it; otherwise `phase` follows the peers. */
-    const finalPhase = ref<"full" | "ended" | null>(null);
-    const joined = ref(false);
-    const hasConnectedRemote = computed(() =>
-      Object.values(peers.peerStatus.value).some((s) => s === "connected"),
-    );
-    const phase = computed<CallPhase>(() => {
-      if (finalPhase.value) return finalPhase.value;
-      if (!joined.value) return "connecting";
-      return hasConnectedRemote.value ? "active" : "waiting";
-    });
-    /** Someone else was in the call with us at some point: alone again, "everyone else left". */
-    const hadOthers = ref(false);
-    watch(hasConnectedRemote, (connected) => {
-      if (connected) hadOthers.value = true;
-    });
-
-    // A pair that comes up (new, or rebuilt after a failure) may have missed our last media
-    // state; say it again, once for any number of pairs connecting together.
-    let reannounce: ReturnType<typeof setTimeout> | undefined;
-    watch(
-      () => Object.entries(peers.peerStatus.value).filter(([, s]) => s === "connected").map(([id]) => id).join(),
-      (now, before) => {
-        const added = now.split(",").some((id) => id && !before?.split(",").includes(id));
-        if (!added || !joined.value) return;
-        clearTimeout(reannounce);
-        reannounce = setTimeout(() => {
-          if (!ended) void signaling.trackTypes(media.trackTypes.value, mediaState());
-        }, 250);
-      },
-    );
-
-    // The others learn about a mute or a camera turned off from the same message that describes
-    // our streams, so their tiles can show it (an old client just ignores the field).
-    // Halts or resumes RTP video transmission to completely drop video bandwidth while camera is off.
-    watch([media.isAudioOn, media.isVideoOn], () => {
-      peers.setVideoActive(media.isVideoOn.value);
-      if (joined.value) void signaling.trackTypes(media.trackTypes.value, mediaState());
-    }, { immediate: true });
-
-    return {
-      signaling,
-      media,
-      peers,
-      participants,
-      participantCount,
-      tileCount,
-      phase,
-      finalPhase,
-      joined,
-      hadOthers,
-    };
-  })!;
-  const { signaling, media, peers, participants, finalPhase, joined } = session;
-
-  const mediaState = (): CallMediaState => ({
-    audio: media.isAudioOn.value,
-    video: media.isVideoOn.value,
-  });
-  const announceTracks = () => signaling.trackTypes(media.trackTypes.value, mediaState());
-
-  const onVisibilityChange = () => {
-    if (!ended && typeof document !== "undefined") {
-      peers.setBackground(document.visibilityState === "hidden");
-    }
-  };
-  if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", onVisibilityChange);
-  }
-
-  let credentialRetry: ReturnType<typeof setTimeout> | undefined;
-  let presenceTimer: ReturnType<typeof setInterval> | undefined;
-  let silenceTimer: ReturnType<typeof setInterval> | undefined;
-  let capacityCheck: ReturnType<typeof setTimeout> | undefined;
-  let credentialAttempts = 0;
-
-  /**
-   * Peers are waiting for ICE servers: fetch the credential again, with backoff, and retry them.
-   * Without this a failed credential request left the call silently unable to connect.
-   */
-  function retryCredential() {
-    if (credentialRetry || ended) return;
-    notifyOnce("chat.call.errors.callServerUnavailable");
-    if (credentialAttempts >= CREDENTIAL_RETRIES) return;
-    const delay = 2_000 * 2 ** credentialAttempts++;
-    log("no ICE servers, fetching the credential again in", delay, "ms");
-    credentialRetry = setTimeout(async () => {
-      try {
-        await handlers.handleGenerateCred();
-      } catch (err) {
-        console.error("[vue-chat] Fetching the call credential failed:", err);
+  // Reactive remote participant state synced from LiveKit Room events.
+  const remoteVideos = ref<Record<string, RemoteStream>>({});
+  const remoteScreens = ref<Record<string, RemoteStream>>({});
+  const remoteWhiteboards = ref<Record<string, RemoteStream>>({});
+  const remoteNames = ref<Record<string, string>>({});
+  const remoteJoinedAt = ref<Record<string, number | undefined>>({});
+  const remoteMedia = ref<Record<string, CallMediaState | undefined>>({});
+  const peerStatus = ref<Record<string, ParticipantStatus>>({});
+  const remoteMeta = ref<
+    Record<
+      string,
+      {
+        metadata?: string;
+        attributes?: Readonly<Record<string, string>>;
+        isEncrypted?: boolean;
       }
-      credentialRetry = undefined;
-      if (!ended) peers.retryPending();
-    }, delay);
-  }
+    >
+  >({});
 
-  async function ringOtherSide() {
-    const blob = opts.self.avatar();
-    let avatar: string | undefined;
-    if (blob) {
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      avatar = `data:${blob.type};base64,${btoa(String.fromCharCode(...bytes))}`;
-    }
-    await signaling.ring(channel, avatar, opts.video !== false);
-  }
+  // Data listeners registered via session.onData()
+  const dataListeners = new Set<(msg: CallDataMessage) => void>();
+  const textDecoder = new TextDecoder();
+  const textEncoder = new TextEncoder();
 
-  const heard = (from: string) => (lastHeard[from] = Date.now());
+  // Track references for local publications so we can mute/unmute/replace/unpublish cleanly.
+  let cameraPub: LocalTrackPublication | null = null;
+  let micPub: LocalTrackPublication | null = null;
+  let screenPub: LocalTrackPublication | null = null;
+  let whiteboardPub: LocalTrackPublication | null = null;
 
-  /**
-   * The same user is back under a new id (they rejoined) while their old one never said goodbye:
-   * drop the old one, or it stays as a ghost tile. Two live devices of one user both stay.
-   */
-  function dropStaleSelvesOf(from: string) {
-    const user = from.split(":")[0];
-    for (const id of Object.keys(peers.remoteNames.value)) {
-      if (id === from || id.split(":")[0] !== user) continue;
-      if (peers.peerStatus.value[id] === "connected") continue;
-      log("dropping stale", id, "now rejoined as", from);
-      peers.remove(id);
-    }
-  }
+  const media = useCallMedia({
+    notify: notifyOnce,
+    isMobile,
+    onTrackAdded: (track, kind) => {
+      if (ended || !room.value || !isConnected.value) return;
+      void publishLocalMediaTrack(track, kind);
+    },
+  });
 
-  /**
-   * A remote we have no working connection to and haven't heard from in a while has gone without
-   * a hangup (a closed tab, a dead network): forget them, or their tile stays forever.
-   */
-  function dropSilent() {
-    const now = Date.now();
-    for (const id of Object.keys(peers.remoteNames.value)) {
-      if (peers.peerStatus.value[id] === "connected") continue;
-      if (now - (lastHeard[id] ?? now) < SILENT_AFTER_MS) continue;
-      log("no word from", id, "for", SILENT_AFTER_MS, "ms: gone");
-      peers.remove(id);
-      delete lastHeard[id];
-    }
-  }
-
-  /**
-   * Two people pressing Join at once can take a call past its cap, which the Join button can't
-   * see coming. Every client orders the participants the same way, so whoever ranks past the cap
-   * leaves on their own, and only they do (research R4). Waits a moment for near-simultaneous
-   * joins to settle.
-   */
-  function checkCapacity() {
-    clearTimeout(capacityCheck);
-    capacityCheck = setTimeout(() => {
-      if (ended || !joined.value) return;
-      const rank = participants.value.slice().sort(byJoinOrder).findIndex((p) => p.isSelf) + 1;
-      if (rank <= maxParticipants) return;
-      log("ranked", rank, "of", participants.value.length, "with a cap of", maxParticipants, ": leaving");
-      finalPhase.value = "full";
-      opts.notify("chat.call.errors.callFull", { max: maxParticipants });
-      opts.onFull?.();
-      end();
-    }, 500);
-  }
-
-  async function start() {
-    await signaling.listen({
-      onSignal(from, name, signal) {
-        heard(from);
-        peers.signal(from, name, signal);
-      },
-      onJoin(from, name, { restart, joinedAt: at }) {
-        log(restart ? "restart from" : "join from", from, name);
-        heard(from);
-        peers.setJoinedAt(from, at);
-        void announceTracks();
-        const isNew = restart || !peers.has(from);
-        if (!restart) dropStaleSelvesOf(from);
-        // The sender has already dropped its end; ours may still look alive, and keeping it would
-        // leave the pair waiting on each other forever. A restart aimed at someone else never
-        // gets here (signaling filters it), so only this one pair rebuilds.
-        if (restart) peers.restart(from, name);
-        else peers.add(from, name);
-        // Only whoever is already in the call hears a newcomer's join. If the newcomer has to
-        // make the offer, it doesn't know about us yet, so announce ourselves back to it.
-        // Not before our media is up: our own join follows then, and an early one starts the
-        // other side's connect timer while we may still sit at the camera prompt.
-        if (isNew && !peers.isInitiator(from) && joined.value) void signaling.join();
-        checkCapacity();
-      },
-      onTrackTypes(from, types, { media: remoteMedia, joinedAt: at }) {
-        heard(from);
-        peers.setStreamTypes(from, types);
-        peers.setMedia(from, remoteMedia);
-        peers.setJoinedAt(from, at);
-        if (at !== undefined) checkCapacity();
-      },
-      onHangup(from) {
-        log("hangup from", from);
-        peers.remove(from);
-        delete lastHeard[from];
-      },
-      onPresence(from, at) {
-        if (!peers.remoteNames.value[from]) return;
-        heard(from);
-        peers.setJoinedAt(from, at);
-      },
-    });
-
-    // A failed credential must not stop us joining: peers fetch it again when they find none.
+  async function publishLocalMediaTrack(track: MediaStreamTrack, kind: "video" | "audio") {
+    const lkRoom = room.value;
+    if (!lkRoom || ended) return;
     try {
-      await handlers.handleGenerateCred();
+      if (kind === "video") {
+        if (cameraPub) await lkRoom.localParticipant.unpublishTrack(cameraPub.track!, false);
+        cameraPub = await lkRoom.localParticipant.publishTrack(track, {
+          source: Track.Source.Camera,
+          name: "camera",
+        });
+        if (!media.isVideoOn.value) await cameraPub.mute();
+      } else {
+        if (micPub) await lkRoom.localParticipant.unpublishTrack(micPub.track!, false);
+        micPub = await lkRoom.localParticipant.publishTrack(track, {
+          source: Track.Source.Microphone,
+          name: "microphone",
+        });
+        if (!media.isAudioOn.value) await micPub.mute();
+      }
     } catch (err) {
-      console.error("[vue-chat] Fetching the call credential failed:", err);
+      log("failed to publish local track", kind, err);
     }
-    await media.checkPermissions();
-    await media.start();
-    // Hung up while the camera prompt was open.
-    if (ended) return media.stopAll();
-    // A voice call keeps the camera track, disabled, so it can still be turned on mid-call.
-    if (opts.video === false && media.isVideoOn.value) media.toggleVideo();
-    log("local media ready:", media.localStream.value?.getTracks().map((t) => t.kind));
-
-    joinedAt.value = Date.now();
-    void announceTracks();
-    void ringOtherSide();
-    void signaling.join();
-    joined.value = true;
-
-    // Repeated, so members who open the conversation later still see the call, and a call whose
-    // last member vanished without a hangup (a closed tab) stops showing once it falls silent.
-    const announce = () => void signaling.presence(channel, opts.video !== false);
-    announce();
-    presenceTimer = setInterval(announce, PRESENCE_INTERVAL);
-    silenceTimer = setInterval(dropSilent, 5_000);
   }
 
-  function stopScreenShare() {
-    const stream = media.stopScreenShare();
-    stream?.getVideoTracks().forEach((track) => peers.removeTrackFromAll(track));
+  function syncRemoteParticipant(p: RemoteParticipant) {
+    const id = p.identity;
+    remoteNames.value[id] = p.name || id;
+    remoteJoinedAt.value[id] ??= p.joinedAt?.getTime();
+    remoteMeta.value[id] = {
+      metadata: p.metadata,
+      attributes: p.attributes,
+      isEncrypted: p.isEncrypted,
+    };
+
+    const camTracks: MediaStreamTrack[] = [];
+    const screenTracks: MediaStreamTrack[] = [];
+    const wbTracks: MediaStreamTrack[] = [];
+
+    let audioOn = false;
+    let videoOn = false;
+
+    for (const pub of p.trackPublications.values()) {
+      const track = pub.track as RemoteTrack | undefined;
+      if (pub.source === Track.Source.Microphone) {
+        audioOn = !pub.isMuted;
+        if (track?.mediaStreamTrack) camTracks.push(track.mediaStreamTrack);
+      } else if (pub.source === Track.Source.Camera) {
+        videoOn = !pub.isMuted;
+        if (track?.mediaStreamTrack) camTracks.push(track.mediaStreamTrack);
+      } else if (pub.trackName === WHITEBOARD_TRACK_NAME) {
+        if (track?.mediaStreamTrack) wbTracks.push(track.mediaStreamTrack);
+      } else if (pub.source === Track.Source.ScreenShare || pub.source === Track.Source.ScreenShareAudio) {
+        if (track?.mediaStreamTrack) screenTracks.push(track.mediaStreamTrack);
+      } else if (track?.mediaStreamTrack) {
+        camTracks.push(track.mediaStreamTrack);
+      }
+    }
+
+    remoteMedia.value[id] = { audio: audioOn, video: videoOn };
+    peerStatus.value[id] = isReconnecting.value ? "recovering" : "connected";
+
+    if (camTracks.length) {
+      remoteVideos.value[id] = { name: p.name || id, stream: new MediaStream(camTracks) };
+    } else {
+      delete remoteVideos.value[id];
+    }
+
+    if (screenTracks.length) {
+      remoteScreens.value[id] = { name: p.name || id, stream: new MediaStream(screenTracks) };
+    } else {
+      delete remoteScreens.value[id];
+    }
+
+    if (wbTracks.length) {
+      remoteWhiteboards.value[id] = { name: p.name || id, stream: new MediaStream(wbTracks) };
+    } else {
+      delete remoteWhiteboards.value[id];
+    }
   }
 
+  function removeRemoteParticipant(id: string) {
+    delete remoteNames.value[id];
+    delete remoteJoinedAt.value[id];
+    delete remoteMedia.value[id];
+    delete peerStatus.value[id];
+    delete remoteVideos.value[id];
+    delete remoteScreens.value[id];
+    delete remoteWhiteboards.value[id];
+    delete remoteMeta.value[id];
+  }
+
+  function syncAllParticipants() {
+    const lkRoom = room.value;
+    if (!lkRoom) return;
+    for (const p of lkRoom.remoteParticipants.values()) {
+      syncRemoteParticipant(p);
+    }
+    if (lkRoom.remoteParticipants.size > 0) {
+      hadOthers.value = true;
+    }
+  }
+
+  const participants = computed<Participant[]>(() => {
+    const selfName = opts.self.name() || selfId;
+    const speakerSet = new Set(activeSpeakers.value);
+    const localP = room.value?.localParticipant;
+
+    const selfEntry: Participant = {
+      id: selfId,
+      userId: opts.self.id,
+      name: selfName,
+      isSelf: true,
+      joinedAt,
+      media: { audio: media.isAudioOn.value, video: media.isVideoOn.value },
+      camera: media.localStream.value ?? undefined,
+      screen: media.screenStream.value ?? undefined,
+      whiteboard: media.whiteboardStream.value ?? undefined,
+      status: isReconnecting.value ? "recovering" : "connected",
+      isSpeaking: speakerSet.has(selfId),
+      metadata: localP?.metadata,
+      attributes: localP?.attributes,
+      isEncrypted: isE2EEEnabled.value,
+    };
+
+    const others: Participant[] = Object.keys(remoteNames.value).map((id) => ({
+      id,
+      userId: id,
+      name: remoteNames.value[id] ?? id,
+      isSelf: false,
+      joinedAt: remoteJoinedAt.value[id],
+      media: remoteMedia.value[id],
+      camera: remoteVideos.value[id]?.stream,
+      screen: remoteScreens.value[id]?.stream,
+      whiteboard: remoteWhiteboards.value[id]?.stream,
+      status: peerStatus.value[id] ?? "connected",
+      isSpeaking: speakerSet.has(id),
+      metadata: remoteMeta.value[id]?.metadata,
+      attributes: remoteMeta.value[id]?.attributes,
+      isEncrypted: remoteMeta.value[id]?.isEncrypted,
+    }));
+
+    return [selfEntry, ...others].sort(byJoinOrder);
+  });
+
+  const participantCount = computed(() => participants.value.length);
+
+  const tileCount = computed(() =>
+    participants.value.reduce(
+      (n, p) =>
+        n +
+        1 +
+        (p.screen?.getVideoTracks().length ? 1 : 0) +
+        (p.whiteboard?.getVideoTracks().length ? 1 : 0),
+      0,
+    ),
+  );
+
+  const phase = computed<CallPhase>(() => {
+    if (finalPhase.value) return finalPhase.value;
+    if (!media.ready.value || !isConnected.value) return "connecting";
+    return participants.value.length > 1 ? "active" : "waiting";
+  });
+
+  // Keep LiveKit track mute states in sync with media.ts toggles.
+  scope.run(() => {
+    watch(
+      () => media.isAudioOn.value,
+      (on) => {
+        if (!micPub) return;
+        if (on) void micPub.unmute();
+        else void micPub.mute();
+      },
+    );
+
+    watch(
+      () => media.isVideoOn.value,
+      (on) => {
+        if (!cameraPub) return;
+        if (on) void cameraPub.unmute();
+        else void cameraPub.mute();
+      },
+    );
+  });
+
+  async function buildRoom(): Promise<Room> {
+    const baseOptions: RoomOptions = {
+      adaptiveStream: true,
+      dynacast: true,
+      ...handlers.roomOptions,
+    };
+
+    if (handlers.e2ee) {
+      if (isE2EESupported() && typeof Worker !== "undefined") {
+        const keyProvider = handlers.e2ee.keyProvider ?? new ExternalE2EEKeyProvider();
+        if (handlers.e2ee.sharedKey && keyProvider instanceof ExternalE2EEKeyProvider) {
+          await keyProvider.setKey(handlers.e2ee.sharedKey);
+        }
+        e2eeWorker =
+          handlers.e2ee.worker ??
+          new Worker(new URL("livekit-client/e2ee-worker", import.meta.url), {
+            type: "module",
+          });
+        baseOptions.e2ee = { keyProvider, worker: e2eeWorker };
+      } else {
+        log("E2EE requested but not supported in this browser/context");
+      }
+    }
+
+    const lkRoom = new Room(baseOptions);
+
+    lkRoom
+      .on(RoomEvent.ConnectionStateChanged, (state) => {
+        isConnected.value = state === ConnectionState.Connected;
+        isReconnecting.value =
+          state === ConnectionState.Reconnecting || state === ConnectionState.SignalReconnecting;
+        if (state === ConnectionState.Connected) {
+          syncAllParticipants();
+        }
+      })
+      .on(RoomEvent.ParticipantConnected, (p) => {
+        log("participant connected:", p.identity);
+        hadOthers.value = true;
+        syncRemoteParticipant(p);
+      })
+      .on(RoomEvent.ParticipantDisconnected, (p) => {
+        log("participant disconnected:", p.identity);
+        removeRemoteParticipant(p.identity);
+      })
+      .on(RoomEvent.TrackSubscribed, (_track, _pub, p) => syncRemoteParticipant(p))
+      .on(RoomEvent.TrackUnsubscribed, (_track, _pub, p) => syncRemoteParticipant(p))
+      .on(RoomEvent.TrackPublished, (_pub, p) => syncRemoteParticipant(p))
+      .on(RoomEvent.TrackUnpublished, (_pub, p) => syncRemoteParticipant(p))
+      .on(RoomEvent.TrackMuted, (_pub, p) => {
+        if ("identity" in p && p.identity !== lkRoom.localParticipant.identity) {
+          syncRemoteParticipant(p as RemoteParticipant);
+        }
+      })
+      .on(RoomEvent.TrackUnmuted, (_pub, p) => {
+        if ("identity" in p && p.identity !== lkRoom.localParticipant.identity) {
+          syncRemoteParticipant(p as RemoteParticipant);
+        }
+      })
+      .on(RoomEvent.ParticipantNameChanged, (_name, p) => {
+        if (p.identity !== lkRoom.localParticipant.identity) {
+          syncRemoteParticipant(p as RemoteParticipant);
+        }
+      })
+      .on(RoomEvent.ParticipantMetadataChanged, (_meta, p) => {
+        if (p.identity !== lkRoom.localParticipant.identity) {
+          syncRemoteParticipant(p as RemoteParticipant);
+        }
+      })
+      .on(RoomEvent.ParticipantAttributesChanged, (_attrs, p) => {
+        if (p.identity !== lkRoom.localParticipant.identity) {
+          syncRemoteParticipant(p as RemoteParticipant);
+        }
+      })
+      .on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+        activeSpeakers.value = speakers.map((s) => s.identity);
+      })
+      .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+        let text: string | undefined;
+        try {
+          text = textDecoder.decode(payload);
+        } catch {
+          text = undefined;
+        }
+        const msg: CallDataMessage = {
+          senderIdentity: participant?.identity ?? "",
+          topic,
+          payload,
+          text,
+        };
+        dataListeners.forEach((cb) => cb(msg));
+      })
+      .on(RoomEvent.EncryptionError, (err) => {
+        log("E2EE encryption error:", err);
+      })
+      .on(RoomEvent.Disconnected, () => {
+        isConnected.value = false;
+        isReconnecting.value = false;
+      });
+
+    return lkRoom;
+  }
+
+  /** Connects to the LiveKit room, acquires camera/mic, and publishes initial tracks. */
+  async function start() {
+    if (ended) return;
+
+    const mediaPromise = media.checkPermissions().then(() => media.start());
+
+    try {
+      const [{ url, token }, lkRoom] = await Promise.all([
+        handlers.getToken(channel),
+        buildRoom(),
+      ]);
+      if (ended) {
+        void lkRoom.disconnect();
+        return;
+      }
+
+      room.value = markRaw(lkRoom);
+      await lkRoom.connect(url, token, handlers.connectOptions);
+      if (ended) {
+        void lkRoom.disconnect();
+        return;
+      }
+
+      if (baseHasE2EE(lkRoom)) {
+        await lkRoom.setE2EEEnabled(true);
+        isE2EEEnabled.value = true;
+      }
+
+      // Enforce maxParticipants cap if configured.
+      if (1 + lkRoom.remoteParticipants.size > maxParticipants) {
+        finalPhase.value = "full";
+        notifyOnce("chat.call.errors.callFull");
+        opts.onFull?.();
+        end();
+        return;
+      }
+
+      isConnected.value = true;
+      syncAllParticipants();
+      void handlers.onCallStateChange?.({
+        channelId: channel,
+        active: true,
+        video: opts.video ?? true,
+      });
+
+      await mediaPromise;
+      if (ended) return;
+
+      if (opts.video === false && media.isVideoOn.value) {
+        media.toggleVideo();
+      }
+
+      const stream = media.localStream.value;
+      if (stream) {
+        const audioTrack = stream.getAudioTracks()[0];
+        const videoTrack = stream.getVideoTracks()[0];
+        if (audioTrack) await publishLocalMediaTrack(audioTrack, "audio");
+        if (videoTrack) await publishLocalMediaTrack(videoTrack, "video");
+      }
+    } catch (err) {
+      log("failed to start LiveKit call:", err);
+      notifyOnce("chat.call.errors.mediaInitError");
+    }
+  }
+
+  function baseHasE2EE(lkRoom: Room) {
+    return !!lkRoom.options.e2ee && isE2EESupported();
+  }
+
+  /** Starts or stops sharing the screen and publishes/unpublishes the track in LiveKit. */
   async function toggleScreenShare() {
-    if (media.isScreenShareStarting.value) return;
-    if (media.isScreenSharing.value) return stopScreenShare();
-    const stream = await media.startScreenShare(stopScreenShare);
-    if (!stream) return;
-    if (ended) {
-      media.stopScreenShare();
+    const lkRoom = room.value;
+    if (media.isScreenSharing.value) {
+      const track = media.stopScreenShare();
+      if (lkRoom && screenPub?.track) {
+        await lkRoom.localParticipant.unpublishTrack(screenPub.track, false);
+        screenPub = null;
+      }
+      void track;
       return;
     }
-    // Tell the others this stream is a screen before it reaches them.
-    await announceTracks();
-    if (ended || media.screenStream.value !== stream) return;
-    stream.getVideoTracks().forEach((track) => peers.addTrackToAll(track, stream));
-  }
 
-  async function startWhiteboardShare(stream: MediaStream) {
-    if (ended) return;
-    const shared = media.startWhiteboardShare(stream, () => {
-      stopWhiteboardShare();
+    const stream = await media.startScreenShare(() => {
+      if (lkRoom && screenPub?.track) {
+        void lkRoom.localParticipant.unpublishTrack(screenPub.track, false);
+        screenPub = null;
+      }
     });
-    if (!shared) return;
-    await announceTracks();
-    if (ended || media.whiteboardStream.value !== shared) return;
-    shared.getVideoTracks().forEach((track) => peers.addTrackToAll(track, shared));
+    if (!stream || ended || !lkRoom) return;
+    const videoTrack = stream.getVideoTracks()[0];
+    if (videoTrack) {
+      screenPub = await lkRoom.localParticipant.publishTrack(videoTrack, {
+        source: Track.Source.ScreenShare,
+        name: "screen",
+      });
+    }
   }
 
-  function stopWhiteboardShare() {
+  /** Publishes a canvas-captured whiteboard stream into the LiveKit room. */
+  async function startWhiteboardShare(stream: MediaStream) {
+    if (ended || !room.value) return;
+    const shared = media.startWhiteboardShare(stream, () => {
+      void stopWhiteboardShare();
+    });
+    if (!shared || ended) return;
+    const videoTrack = shared.getVideoTracks()[0];
+    if (videoTrack) {
+      whiteboardPub = await room.value.localParticipant.publishTrack(videoTrack, {
+        source: Track.Source.Unknown,
+        name: WHITEBOARD_TRACK_NAME,
+      });
+    }
+  }
+
+  async function stopWhiteboardShare() {
     const stream = media.stopWhiteboardShare();
     if (!stream) return;
-    void announceTracks();
-    stream.getVideoTracks().forEach((track) => peers.removeTrackFromAll(track));
+    if (room.value && whiteboardPub?.track) {
+      await room.value.localParticipant.unpublishTrack(whiteboardPub.track, false);
+      whiteboardPub = null;
+    }
   }
 
-  /** Sends a camera the media layer swapped in; returns the local stream for the preview. */
-  function sendCamera(track: MediaStreamTrack | null) {
+  async function replaceCameraTrack(track: MediaStreamTrack | null) {
     const stream = media.localStream.value;
-    if (track && stream) peers.replaceVideoTrack(track, stream);
+    if (track && room.value && isConnected.value) {
+      if (cameraPub?.track) {
+        await cameraPub.track.replaceTrack(track);
+      } else {
+        await publishLocalMediaTrack(track, "video");
+      }
+    }
     return stream;
   }
 
-  /** Sends a microphone the media layer swapped in; returns the local stream. */
-  function sendMicrophone(track: MediaStreamTrack | null) {
-    const stream = media.localStream.value;
-    if (track && stream) peers.replaceAudioTrack(track, stream);
-    return stream;
-  }
-
-  /** Swaps cameras; returns the local stream so a view can refresh its preview. */
   async function switchCamera(deviceId: string) {
-    return sendCamera(await media.switchCamera(deviceId));
+    return replaceCameraTrack(await media.switchCamera(deviceId));
   }
 
-  /** Turns to the phone's other camera; returns the local stream like `switchCamera`. */
   async function flipCamera() {
-    return sendCamera(await media.flipCamera());
+    return replaceCameraTrack(await media.flipCamera());
   }
 
-  /** Leaves the call: tells the others, releases camera and mic, closes every connection. */
+  // --- LiveKit Data Channels, Text/Byte Streams, RPC, and State Sync ---
+
+  async function sendData(payload: Uint8Array | string, options?: CallDataOptions) {
+    const lkRoom = room.value;
+    if (!lkRoom || !isConnected.value) return;
+    const bytes = typeof payload === "string" ? textEncoder.encode(payload) : payload;
+    await lkRoom.localParticipant.publishData(bytes as Uint8Array<ArrayBuffer>, {
+      reliable: options?.reliable ?? true,
+      topic: options?.topic,
+      destinationIdentities: options?.destinationIdentities,
+    });
+  }
+
+  function onData(handler: (msg: CallDataMessage) => void) {
+    dataListeners.add(handler);
+    return () => {
+      dataListeners.delete(handler);
+    };
+  }
+
+  async function sendText(text: string, topic?: string) {
+    const lkRoom = room.value;
+    if (!lkRoom || !isConnected.value) return;
+    await lkRoom.localParticipant.sendText(text, topic ? { topic } : undefined);
+  }
+
+  async function sendFile(file: File, topic?: string) {
+    const lkRoom = room.value;
+    if (!lkRoom || !isConnected.value) return;
+    await lkRoom.localParticipant.sendFile(file, topic ? { topic } : undefined);
+  }
+
+  function registerTextStreamHandler(topic: string, handler: TextStreamHandler) {
+    room.value?.registerTextStreamHandler(topic, handler);
+  }
+
+  function registerByteStreamHandler(topic: string, handler: ByteStreamHandler) {
+    room.value?.registerByteStreamHandler(topic, handler);
+  }
+
+  async function performRpc(
+    destinationIdentity: string,
+    method: string,
+    payload: string,
+    responseTimeout?: number,
+  ) {
+    const lkRoom = room.value;
+    if (!lkRoom || !isConnected.value) {
+      throw new Error("[vue-parley] Cannot perform RPC: LiveKit room is not connected");
+    }
+    return lkRoom.localParticipant.performRpc({
+      destinationIdentity,
+      method,
+      payload,
+      responseTimeout,
+    });
+  }
+
+  function registerRpcMethod(method: string, handler: CallRpcHandler) {
+    room.value?.registerRpcMethod(method, handler);
+  }
+
+  function unregisterRpcMethod(method: string) {
+    room.value?.unregisterRpcMethod(method);
+  }
+
+  async function setMetadata(metadata: string) {
+    await room.value?.localParticipant.setMetadata(metadata);
+  }
+
+  async function setAttributes(attributes: Record<string, string>) {
+    await room.value?.localParticipant.setAttributes(attributes);
+  }
+
+  /** Leaves the LiveKit room, releases camera and mic, and cleans up resources. */
   function end() {
     if (ended) return;
     ended = true;
     finalPhase.value ??= "ended";
-    // Who ended it: the hang-up button, or the host reacting to the other side leaving.
-    if (debug) console.trace("[vue-chat:call] leaving the call, peers:", Object.keys(peers.peers.value));
-    clearTimeout(credentialRetry);
-    clearTimeout(capacityCheck);
-    clearInterval(presenceTimer);
-    clearInterval(silenceTimer);
-    if (typeof document !== "undefined") {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    }
+
     if (media.isWhiteboardSharing.value) {
-      stopWhiteboardShare();
+      void stopWhiteboardShare();
     }
-    void signaling.hangup(channel);
-    signaling.stop();
-    peers.destroyAll();
+
+    const lkRoom = room.value;
+    room.value = null;
+    isConnected.value = false;
+    isReconnecting.value = false;
+    dataListeners.clear();
+
+    if (lkRoom) {
+      void lkRoom.disconnect();
+    }
+    if (e2eeWorker && !handlers.e2ee?.worker) {
+      e2eeWorker.terminate();
+      e2eeWorker = null;
+    }
+
     media.stopAll();
     scope.stop();
+
+    void handlers.onCallStateChange?.({
+      channelId: channel,
+      active: false,
+      video: opts.video ?? true,
+    });
   }
 
   return {
-    ...session,
+    room,
+    media,
+    peers: {
+      remoteMedia,
+      peerStatus,
+      remoteNames,
+      remoteVideos,
+      remoteScreens,
+      remoteWhiteboards,
+    },
     channel,
     selfId,
     joinedAt,
     maxParticipants,
+    participantCount,
+    tileCount,
+    participants,
+    phase,
+    hadOthers,
+    activeSpeakers,
+    isConnected,
+    isReconnecting,
+    isE2EEEnabled,
     start,
     end,
     toggleScreenShare,
@@ -514,8 +715,19 @@ export function createCallSession(opts: CallSessionOptions) {
     stopWhiteboardShare,
     switchCamera,
     flipCamera,
-    /** Tries an unreachable participant again. */
-    retryPeer: (id: string) => peers.retry(id),
+    retryPeer: (_id: string) => {},
+    // LiveKit data, streams, RPC, and state sync
+    sendData,
+    onData,
+    sendText,
+    sendFile,
+    registerTextStreamHandler,
+    registerByteStreamHandler,
+    performRpc,
+    registerRpcMethod,
+    unregisterRpcMethod,
+    setMetadata,
+    setAttributes,
   };
 }
 
