@@ -107,9 +107,14 @@ export function useCallUi(opts: CallUiOptions) {
     }
   }
 
-  const attach = (el: HTMLVideoElement | null | undefined, stream: MediaStream) => {
+  const attach = (el: HTMLVideoElement | null | undefined, entry: RemoteStream, audioOnly = false) => {
     if (!el) return;
-    if (el.srcObject !== stream) el.srcObject = stream;
+    const lkTrack = audioOnly ? entry.audioTrack : entry.videoTrack;
+    if (lkTrack) {
+      if (!lkTrack.attachedElements.includes(el)) lkTrack.attach(el);
+    } else if (el.srcObject !== entry.stream) {
+      el.srcObject = entry.stream;
+    }
     void play(el);
   };
 
@@ -120,13 +125,13 @@ export function useCallUi(opts: CallUiOptions) {
       localVideo.value.srcObject = localStream.value;
     if (localScreen.value && localScreen.value.srcObject !== screenStream.value)
       localScreen.value.srcObject = screenStream.value;
-    for (const [id, { stream }] of Object.entries(remoteVideos.value))
-      attach(remoteRefs.value[id], stream);
-    for (const [id, { stream }] of Object.entries(remoteScreens.value))
-      attach(remoteScreenRefs.value[id], stream);
+    for (const [id, entry] of Object.entries(remoteVideos.value))
+      attach(remoteRefs.value[id], entry, true);
+    for (const [id, entry] of Object.entries(remoteScreens.value))
+      attach(remoteScreenRefs.value[id], entry);
     if (opts.remoteWhiteboards?.value) {
-      for (const [id, { stream }] of Object.entries(opts.remoteWhiteboards.value))
-        attach(remoteWhiteboardRefs.value[id], stream);
+      for (const [id, entry] of Object.entries(opts.remoteWhiteboards.value))
+        attach(remoteWhiteboardRefs.value[id], entry);
     }
   }
 
@@ -146,6 +151,11 @@ export function useCallUi(opts: CallUiOptions) {
 
   /** Detaches every <video>, so no element keeps a stopped stream alive. */
   function detachAll() {
+    for (const entry of Object.values(remoteVideos.value)) entry.audioTrack?.detach();
+    for (const entry of Object.values(remoteScreens.value)) entry.videoTrack?.detach();
+    if (opts.remoteWhiteboards?.value) {
+      for (const entry of Object.values(opts.remoteWhiteboards.value)) entry.videoTrack?.detach();
+    }
     const all = [
       localVideo.value,
       localScreen.value,

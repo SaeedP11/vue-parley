@@ -2084,8 +2084,8 @@ function renderCompositedFrame() {
   const stageW = stage.width() || stageSize.width || 1280;
   const stageH = stage.height() || stageSize.height || 720;
 
-  const MAX_W = 1920;
-  const MAX_H = 1080;
+  const MAX_W = 1280;
+  const MAX_H = 720;
   const scale = Math.min(1, MAX_W / Math.max(1, stageW), MAX_H / Math.max(1, stageH));
   const targetW = Math.max(320, Math.round(stageW * scale));
   const targetH = Math.max(240, Math.round(stageH * scale));
@@ -2236,8 +2236,8 @@ function getStream(fps = 10): MediaStream | null {
 
   const stageW = stage.width() || stageSize.width || 1280;
   const stageH = stage.height() || stageSize.height || 720;
-  const MAX_W = 1920;
-  const MAX_H = 1080;
+  const MAX_W = 1280;
+  const MAX_H = 720;
   const scale = Math.min(1, MAX_W / Math.max(1, stageW), MAX_H / Math.max(1, stageH));
   streamCanvas.width = Math.max(320, Math.round(stageW * scale));
   streamCanvas.height = Math.max(240, Math.round(stageH * scale));

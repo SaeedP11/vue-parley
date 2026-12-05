@@ -1,4 +1,7 @@
 <script lang="ts">
+import type { RemoteTrack } from "livekit-client";
+import { getLiveKitVideoTrack } from "~/composables/call/trackRegistry";
+
 // One <video> per stream, moved between the views that show it instead of rebuilt. A new element
 // stays black until the stream's next frame, and an idle shared screen can send none for minutes.
 const players = new WeakMap<MediaStream, HTMLVideoElement>();
@@ -12,7 +15,9 @@ function take(stream: MediaStream) {
   video.muted = true;
   video.autoplay = true;
   video.playsInline = true;
-  video.srcObject = stream;
+  if (!getLiveKitVideoTrack(stream)) {
+    video.srcObject = stream;
+  }
   if (!cached) players.set(stream, video);
   return video;
 }
@@ -26,6 +31,7 @@ const emit = defineEmits<{ orientation: [value: "landscape" | "portrait"] }>();
 
 const host = ref<HTMLElement>();
 let video: HTMLVideoElement | null = null;
+let attachedTrack: RemoteTrack | null = null;
 
 const classes = () => `size-full bg-black object-contain${props.mirrored ? " -scale-x-100" : ""}`;
 
@@ -47,6 +53,10 @@ function onResize() {
 
 function release() {
   video?.removeEventListener("resize", onResize);
+  if (attachedTrack && video) {
+    attachedTrack.detach(video);
+    attachedTrack = null;
+  }
   last = undefined;
   if (video) inUse.delete(video);
   video = null;
@@ -56,6 +66,14 @@ function show() {
   if (!host.value || !props.stream) return;
   video = take(props.stream);
   inUse.add(video);
+  const lkTrack = getLiveKitVideoTrack(props.stream);
+  if (lkTrack) {
+    // Attach via LiveKit so adaptiveStream observes element size and visibility.
+    lkTrack.attach(video);
+    attachedTrack = lkTrack;
+  } else if (video.srcObject !== props.stream) {
+    video.srcObject = props.stream;
+  }
   video.addEventListener("resize", onResize);
   onResize();
   video.className = classes();
@@ -83,7 +101,7 @@ watch(
 // Flipping the camera keeps the stream and swaps its track: Safari only listens when srcObject changes.
 defineExpose({
   refresh: () => {
-    if (!video) return;
+    if (!video || attachedTrack) return;
     video.srcObject = null;
     video.srcObject = props.stream ?? null;
     video.play().catch(() => undefined);

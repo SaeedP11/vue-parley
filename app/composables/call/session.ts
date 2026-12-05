@@ -1,11 +1,14 @@
 import { computed, effectScope, markRaw, ref, shallowRef, watch } from "vue";
 import {
+  AudioPresets,
   ConnectionState,
   ExternalE2EEKeyProvider,
   isE2EESupported,
   Room,
   RoomEvent,
+  ScreenSharePresets,
   Track,
+  VideoPresets,
   type ByteStreamHandler,
   type LocalTrackPublication,
   type RemoteParticipant,
@@ -26,6 +29,7 @@ import type {
 import { createLogger, readDebugFlag } from "~/utils/logger";
 import { useCallMedia } from "./media";
 import { byJoinOrder, maxParticipantsOf } from "./limits";
+import { registerLiveKitVideoTrack } from "./trackRegistry";
 
 export interface CallSessionOptions {
   handlers: CallHandlers;
@@ -65,6 +69,8 @@ export interface Participant {
 export interface RemoteStream {
   name: string;
   stream: MediaStream;
+  videoTrack?: RemoteTrack;
+  audioTrack?: RemoteTrack;
 }
 
 const WHITEBOARD_TRACK_NAME = "whiteboard";
@@ -184,6 +190,11 @@ export function createCallSession(opts: CallSessionOptions) {
     const camTracks: MediaStreamTrack[] = [];
     const screenTracks: MediaStreamTrack[] = [];
     const wbTracks: MediaStreamTrack[] = [];
+    let camVideoTrack: RemoteTrack | undefined;
+    let camAudioTrack: RemoteTrack | undefined;
+    let screenVideoTrack: RemoteTrack | undefined;
+    let screenAudioTrack: RemoteTrack | undefined;
+    let wbVideoTrack: RemoteTrack | undefined;
 
     let audioOn = false;
     let videoOn = false;
@@ -192,14 +203,27 @@ export function createCallSession(opts: CallSessionOptions) {
       const track = pub.track as RemoteTrack | undefined;
       if (pub.source === Track.Source.Microphone) {
         audioOn = !pub.isMuted;
-        if (track?.mediaStreamTrack) camTracks.push(track.mediaStreamTrack);
+        if (track?.mediaStreamTrack) {
+          camAudioTrack = track;
+          camTracks.push(track.mediaStreamTrack);
+        }
       } else if (pub.source === Track.Source.Camera) {
         videoOn = !pub.isMuted;
-        if (track?.mediaStreamTrack) camTracks.push(track.mediaStreamTrack);
+        if (track?.mediaStreamTrack) {
+          camVideoTrack = track;
+          camTracks.push(track.mediaStreamTrack);
+        }
       } else if (pub.trackName === WHITEBOARD_TRACK_NAME) {
-        if (track?.mediaStreamTrack) wbTracks.push(track.mediaStreamTrack);
+        if (track?.mediaStreamTrack) {
+          wbVideoTrack = track;
+          wbTracks.push(track.mediaStreamTrack);
+        }
       } else if (pub.source === Track.Source.ScreenShare || pub.source === Track.Source.ScreenShareAudio) {
-        if (track?.mediaStreamTrack) screenTracks.push(track.mediaStreamTrack);
+        if (track?.mediaStreamTrack) {
+          if (pub.source === Track.Source.ScreenShare) screenVideoTrack = track;
+          else screenAudioTrack = track;
+          screenTracks.push(track.mediaStreamTrack);
+        }
       } else if (track?.mediaStreamTrack) {
         camTracks.push(track.mediaStreamTrack);
       }
@@ -209,19 +233,39 @@ export function createCallSession(opts: CallSessionOptions) {
     peerStatus.value[id] = isReconnecting.value ? "recovering" : "connected";
 
     if (camTracks.length) {
-      remoteVideos.value[id] = { name: p.name || id, stream: new MediaStream(camTracks) };
+      const stream = new MediaStream(camTracks);
+      if (camVideoTrack) registerLiveKitVideoTrack(stream, camVideoTrack);
+      remoteVideos.value[id] = {
+        name: p.name || id,
+        stream,
+        videoTrack: camVideoTrack,
+        audioTrack: camAudioTrack,
+      };
     } else {
       delete remoteVideos.value[id];
     }
 
     if (screenTracks.length) {
-      remoteScreens.value[id] = { name: p.name || id, stream: new MediaStream(screenTracks) };
+      const stream = new MediaStream(screenTracks);
+      if (screenVideoTrack) registerLiveKitVideoTrack(stream, screenVideoTrack);
+      remoteScreens.value[id] = {
+        name: p.name || id,
+        stream,
+        videoTrack: screenVideoTrack,
+        audioTrack: screenAudioTrack,
+      };
     } else {
       delete remoteScreens.value[id];
     }
 
     if (wbTracks.length) {
-      remoteWhiteboards.value[id] = { name: p.name || id, stream: new MediaStream(wbTracks) };
+      const stream = new MediaStream(wbTracks);
+      if (wbVideoTrack) registerLiveKitVideoTrack(stream, wbVideoTrack);
+      remoteWhiteboards.value[id] = {
+        name: p.name || id,
+        stream,
+        videoTrack: wbVideoTrack,
+      };
     } else {
       delete remoteWhiteboards.value[id];
     }
@@ -332,10 +376,19 @@ export function createCallSession(opts: CallSessionOptions) {
   });
 
   async function buildRoom(): Promise<Room> {
+    const { publishDefaults, ...restRoomOptions } = handlers.roomOptions ?? {};
     const baseOptions: RoomOptions = {
       adaptiveStream: true,
       dynacast: true,
-      ...handlers.roomOptions,
+      publishDefaults: {
+        simulcast: true,
+        dtx: true,
+        audioPreset: AudioPresets.speech,
+        videoEncoding: VideoPresets.h720.encoding,
+        screenShareEncoding: ScreenSharePresets.h1080fps15.encoding,
+        ...publishDefaults,
+      },
+      ...restRoomOptions,
     };
 
     if (handlers.e2ee) {
@@ -437,7 +490,9 @@ export function createCallSession(opts: CallSessionOptions) {
   async function start() {
     if (ended) return;
 
-    const mediaPromise = media.checkPermissions().then(() => media.start());
+    const mediaPromise = media
+      .checkPermissions()
+      .then(() => media.start({ video: opts.video ?? true }));
 
     try {
       const [{ url, token }, lkRoom] = await Promise.all([
@@ -480,10 +535,6 @@ export function createCallSession(opts: CallSessionOptions) {
 
       await mediaPromise;
       if (ended) return;
-
-      if (opts.video === false && media.isVideoOn.value) {
-        media.toggleVideo();
-      }
 
       const stream = media.localStream.value;
       if (stream) {

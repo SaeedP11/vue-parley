@@ -192,10 +192,10 @@ export function useCallMedia({ notify, isMobile, onTrackAdded }: MediaOptions) {
     navigator.mediaDevices.addEventListener("devicechange", updateDevices);
   }
 
-  /** Gets camera and mic together, or whichever of the two is available. */
-  async function start() {
+  /** Gets camera and mic together (or audio-only when `video: false`), or whichever is available. */
+  async function start(options: { video?: boolean } = {}) {
     try {
-      await acquire();
+      await acquire(options);
       videoTrack.value = localStream.value?.getVideoTracks()[0] ?? null;
       if (videoTrack.value) await listCameras();
     } finally {
@@ -203,7 +203,7 @@ export function useCallMedia({ notify, isMobile, onTrackAdded }: MediaOptions) {
     }
   }
 
-  async function acquire() {
+  async function acquire({ video: wantVideo = true }: { video?: boolean } = {}) {
     if (!navigator.mediaDevices?.getUserMedia) {
       console.error("[vue-chat] No media devices: the page is not on a secure origin (https)");
       error(window.isSecureContext === false ? "insecureContext" : "mediaInitError");
@@ -214,10 +214,11 @@ export function useCallMedia({ notify, isMobile, onTrackAdded }: MediaOptions) {
 
     // A denied permission rules out that one device; the other is still worth asking for.
     const { camera, microphone } = permissions.value;
-    if (camera === "denied") error("cameraDenied");
+    if (wantVideo && camera === "denied") error("cameraDenied");
     if (microphone === "denied") error("micDenied");
-    const video = camera !== "denied";
+    const video = wantVideo && camera !== "denied";
     const audio = microphone !== "denied";
+    if (!wantVideo) isVideoOn.value = false;
     if (!video && !audio) return;
 
     try {
@@ -488,12 +489,16 @@ export function useCallMedia({ notify, isMobile, onTrackAdded }: MediaOptions) {
 
     isScreenShareStarting.value = true;
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        // On phones, prefer the whole display when the browser offers a source picker.
+      const screenConstraints: DisplayMediaStreamOptions["video"] = {
+        width: { max: 1920 },
+        height: { max: 1080 },
         // Cap screen share to 15fps max: screen content needs clarity over high frame rate.
-        video: isMobile()
-          ? { displaySurface: "monitor", frameRate: { max: 15 } }
-          : { frameRate: { max: 15 } },
+        frameRate: { max: 15 },
+        // On phones, prefer the whole display when the browser offers a source picker.
+        ...(isMobile() ? { displaySurface: "monitor" } : {}),
+      };
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: screenConstraints,
         audio: false,
       });
       if (!stream.getVideoTracks().length) {
