@@ -2663,7 +2663,7 @@ defineExpose<WhiteboardExposed>({
 
 <template>
   <div
-    class="flex flex-col select-none relative overflow-hidden text-slate-800 dark:text-slate-100 font-chat-family"
+    class="@container/wb flex flex-col select-none relative overflow-hidden text-slate-800 dark:text-slate-100 font-chat-family"
     :class="[
       isStandaloneMaximized ? 'fixed inset-0 z-50 w-screen h-screen' : 'h-full w-full',
       canvasTheme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-800',
@@ -2689,10 +2689,10 @@ defineExpose<WhiteboardExposed>({
           <BIcon
             v-if="draggableDialog"
             icon="PhDotsSixVertical"
-            class="size-3.5 opacity-60 shrink-0 hidden sm:inline"
+            class="size-3.5 opacity-60 shrink-0 hidden @xl/wb:inline"
           />
           <BIcon icon="PhPaintBrush" class="size-4 shrink-0" />
-          <span class="truncate max-w-[100px] md:max-w-[140px] xl:max-w-[180px] hidden sm:inline">{{ title || t("board.title") }}</span>
+          <span class="truncate max-w-[100px] @3xl/wb:max-w-[140px] @5xl/wb:max-w-[180px] hidden @xl/wb:inline">{{ title || t("board.title") }}</span>
         </div>
 
         <!-- Stream Quality / Live Badge -->
@@ -2715,15 +2715,15 @@ defineExpose<WhiteboardExposed>({
             class="size-1.5 rounded-full bg-emerald-500 animate-pulse"
           />
           <BIcon v-else icon="PhSlidersHorizontal" class="size-3.5" />
-          <span v-if="effectiveStreamActive" class="hidden sm:inline">{{ t("board.live") }} ·</span>
+          <span v-if="effectiveStreamActive" class="hidden @md/wb:inline">{{ t("board.live") }} ·</span>
           <span>{{ activeQualityPreset.shortLabel }}</span>
           <BIcon icon="PhCaretDown" class="size-3 opacity-70" />
         </button>
 
-        <div class="h-4 w-[1px] bg-gray-200 dark:bg-gray-800 mx-0.5 hidden sm:block" />
+        <div class="h-4 w-[1px] bg-gray-200 dark:bg-gray-800 mx-0.5 hidden @xl/wb:block" />
 
         <!-- History: Undo & Redo (Destructive Clear safely relocated to overflow menu) -->
-        <div class="hidden sm:flex items-center gap-0.5">
+        <div class="hidden @xl/wb:flex items-center gap-0.5">
           <span v-tooltip.bottom="tt(`${t('board.undo')} (Ctrl+Z)`)" class="inline-flex">
             <IconButton
               icon="PhArrowUUpLeft"
@@ -2748,9 +2748,9 @@ defineExpose<WhiteboardExposed>({
       </div>
 
       <!-- Right: Zoom, Share to Call, Theme, Grid, Copy, Save, Members, FullWindow, Close -->
-      <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
-        <!-- Zoom Controls: Shown on lg+ (1024px+); on <lg, canvas floating zoom pill is used -->
-        <div class="hidden lg:flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-0.5 border border-slate-200/80 dark:border-slate-700/80">
+      <div class="flex items-center gap-1 @xl/wb:gap-1.5 shrink-0">
+        <!-- Zoom Controls: Shown on @4xl/wb+ (896px+ container); on smaller containers, bottom dock zoom pill is used -->
+        <div class="hidden @4xl/wb:flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-0.5 border border-slate-200/80 dark:border-slate-700/80">
           <span v-tooltip.bottom="tt(t('board.zoomOut'))" class="inline-flex">
             <button
               type="button"
@@ -2793,8 +2793,8 @@ defineExpose<WhiteboardExposed>({
           </button>
         </div>
 
-        <!-- Desktop Quick Actions (2XL+ only): Theme, Grid, Copy, Save, Shortcuts -->
-        <div class="hidden 2xl:flex items-center gap-1">
+        <!-- Desktop Quick Actions (@6xl/wb+ container only): Theme, Grid, Copy, Save, Shortcuts -->
+        <div class="hidden @6xl/wb:flex items-center gap-1">
           <IconButton
             v-tooltip.bottom="tt(canvasTheme === 'dark' ? t('board.themeLight') : t('board.themeDark'))"
             :icon="canvasTheme === 'dark' ? 'PhSun' : 'PhMoon'"
@@ -2864,8 +2864,8 @@ defineExpose<WhiteboardExposed>({
           <span>{{ participantsCount }}</span>
         </button>
 
-        <!-- Full Window / Restore Button: Tablet & Desktop only -->
-        <div v-if="maximizable" class="hidden sm:inline-flex shrink-0">
+        <!-- Full Window / Restore Button: Medium+ containers only (available in overflow menu below @xl/wb) -->
+        <div v-if="maximizable" class="hidden @xl/wb:inline-flex shrink-0">
           <IconButton
             v-tooltip.bottom="tt(effectiveFullWindow ? t('board.exitFullWindow') : t('board.fullWindow'))"
             :icon="effectiveFullWindow ? 'PhCornersIn' : 'PhCornersOut'"
@@ -2876,8 +2876,8 @@ defineExpose<WhiteboardExposed>({
           />
         </div>
 
-        <!-- Overflow More Options Trigger (Visible on all screens < 1536px 2xl) -->
-        <div class="2xl:hidden inline-flex shrink-0">
+        <!-- Overflow More Options Trigger (Visible on containers < @6xl/wb) -->
+        <div class="@6xl/wb:hidden inline-flex shrink-0">
           <IconButton
             v-tooltip.bottom="tt(t('board.moreOptions'))"
             icon="PhDotsThreeVertical"
@@ -2904,7 +2904,7 @@ defineExpose<WhiteboardExposed>({
     <!-- Contextual Floating Properties Bar (Properties Island) -->
     <div
       v-if="currentTool !== 'pan'"
-      class="absolute top-14 left-1/2 -translate-x-1/2 z-10 transition-all duration-300 max-w-[calc(100vw-1rem)] select-none"
+      class="absolute top-14 left-1/2 -translate-x-1/2 z-10 transition-all duration-300 max-w-[calc(100%-1rem)] select-none"
       :class="isActivelyInteracting && 'opacity-20 pointer-events-none'"
     >
       <!-- Collapsed State: Micro Pill -->
@@ -2919,11 +2919,12 @@ defineExpose<WhiteboardExposed>({
         <BIcon icon="PhCaretDown" class="size-3 text-slate-400 shrink-0" />
       </div>
 
-      <!-- Expanded State: Full Controls Island -->
+      <!-- Expanded State: Full Controls Island with Pinned Collapse Button -->
       <div
         v-else
-        class="flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-white/95 dark:bg-slate-800/95 backdrop-blur-md shadow-md border border-slate-200/80 dark:border-slate-700/80 text-xs overflow-x-auto no-scrollbar max-w-[calc(100vw-1.5rem)] whitespace-nowrap"
+        class="flex items-center rounded-2xl bg-white/95 dark:bg-slate-800/95 backdrop-blur-md shadow-md border border-slate-200/80 dark:border-slate-700/80 max-w-full overflow-hidden"
       >
+        <div class="flex items-center gap-2 ps-3 pe-1.5 py-1.5 text-xs overflow-x-auto no-scrollbar whitespace-nowrap min-w-0">
         <!-- Mode & Size when tool is ERASER -->
         <template v-if="currentTool === 'eraser'">
           <div class="flex items-center gap-1">
@@ -3129,16 +3130,20 @@ defineExpose<WhiteboardExposed>({
           </template>
         </template>
 
-        <!-- Collapse Island Button -->
-        <button
-          v-tooltip.bottom="tt(t('board.collapseProperties'))"
-          type="button"
-          class="size-5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center justify-center cursor-pointer ml-0.5 transition-colors"
-          :aria-label="t('board.collapseProperties')"
-          @click="isPropertiesCollapsed = true"
-        >
-          <BIcon icon="PhCaretUp" class="size-3.5" />
-        </button>
+        </div>
+
+        <!-- Pinned Collapse Island Button (never scrolls off-screen) -->
+        <div class="flex items-center shrink-0 ps-1 pe-1.5 py-1 border-s border-slate-200/80 dark:border-slate-700/80">
+          <button
+            v-tooltip.bottom="tt(t('board.collapseProperties'))"
+            type="button"
+            class="size-6 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+            :aria-label="t('board.collapseProperties')"
+            @click="isPropertiesCollapsed = true"
+          >
+            <BIcon icon="PhCaretUp" class="size-3.5" />
+          </button>
+        </div>
       </div>
     </div>
 
@@ -3432,15 +3437,19 @@ defineExpose<WhiteboardExposed>({
       </Stage>
     </div>
 
-    <!-- Floating Bottom Drawing Toolbar (FigJam / tldraw Ergonomic Model) -->
-    <nav
-      class="absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-20 flex items-center gap-0.5 sm:gap-1 p-1 sm:p-1.5 rounded-2xl bg-white/95 dark:bg-slate-800/95 backdrop-blur-md shadow-xl border border-slate-200/80 dark:border-slate-700/80 max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar select-none transition-opacity duration-300"
-      :class="isActivelyInteracting && 'opacity-20 pointer-events-none'"
-      data-testid="whiteboard-floating-toolbar"
-      data-testid-alt="whiteboard-mobile-bottom-dock"
+    <!-- Unified Bottom Dock: Flex layout prevents overlapping pills across all container sizes -->
+    <div
+      class="absolute inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] px-2.5 @xl/wb:px-4 z-20 pointer-events-none flex flex-col @4xl/wb:flex-row @4xl/wb:items-center @4xl/wb:justify-between gap-1.5 @4xl/wb:gap-3 select-none"
     >
-      <!-- History: Undo & Redo (Visible on mobile <sm for thumbs accessibility; header has them on sm+) -->
-      <div class="sm:hidden flex items-center gap-0.5 shrink-0">
+      <!-- Floating Bottom Drawing Toolbar (FigJam / tldraw Ergonomic Model) -->
+      <nav
+        class="order-2 @4xl/wb:order-2 self-center flex items-center gap-0.5 @xl/wb:gap-1 p-1 @xl/wb:p-1.5 rounded-2xl bg-white/95 dark:bg-slate-800/95 backdrop-blur-md shadow-xl border border-slate-200/80 dark:border-slate-700/80 max-w-full overflow-x-auto no-scrollbar select-none transition-opacity duration-300"
+        :class="isActivelyInteracting ? 'opacity-20 pointer-events-none' : 'pointer-events-auto'"
+        data-testid="whiteboard-floating-toolbar"
+        data-testid-alt="whiteboard-mobile-bottom-dock"
+      >
+        <!-- History: Undo & Redo (Visible below @xl/wb for thumbs accessibility; header has them on @xl/wb+) -->
+        <div class="@xl/wb:hidden flex items-center gap-0.5 shrink-0">
         <span v-tooltip.top="tt(`${t('board.undo')} (Ctrl+Z)`)" class="inline-flex">
           <IconButton
             icon="PhArrowUUpLeft"
@@ -3595,111 +3604,118 @@ defineExpose<WhiteboardExposed>({
         :class="currentTool === 'laser' ? 'bg-red-500 text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/80'"
         @click="currentTool = 'laser'"
       />
-    </nav>
+      </nav>
 
-    <!-- Bottom Floating Navigation & Status Bar -->
-    <div
-      class="absolute bottom-16 sm:bottom-4 start-3 sm:start-4 z-10 flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-white/95 dark:bg-slate-800/95 backdrop-blur-md shadow-md border border-slate-200/80 dark:border-slate-700/80 text-xs select-none transition-opacity duration-300"
-      :class="isActivelyInteracting && 'opacity-20 pointer-events-none'"
-    >
-      <span v-tooltip.top="tt(t('board.prevPage'))" class="inline-flex">
-        <IconButton
-          icon="PhCaretLeft"
-          :label="t('board.prevPage')"
-          :disabled="currentPageIndex === 0"
-          icon-class="size-3.5"
-          class="hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30"
-          @click="currentPageIndex--"
-        />
-      </span>
-
-      <button
-        v-tooltip.top="tt(t('board.pages'))"
-        type="button"
-        class="px-2 py-0.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 font-semibold cursor-pointer text-slate-700 dark:text-slate-200 flex items-center gap-1"
-        :aria-label="t('board.pages')"
-        @click="pagesMenuRef?.toggle($event)"
-      >
-        <BIcon icon="PhFiles" class="size-3.5 text-chat-primary" />
-        <span>{{ currentPageIndex + 1 }} / {{ pages.length }}</span>
-      </button>
-
-      <span v-tooltip.top="tt(t('board.nextPage'))" class="inline-flex">
-        <IconButton
-          icon="PhCaretRight"
-          :label="t('board.nextPage')"
-          :disabled="currentPageIndex === pages.length - 1"
-          icon-class="size-3.5"
-          class="hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30"
-          @click="currentPageIndex++"
-        />
-      </span>
-
-      <div class="h-4 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
-
-      <button
-        v-tooltip.top="tt(t('board.addPage'))"
-        type="button"
-        class="flex items-center gap-1 px-2 py-0.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-chat-primary font-semibold cursor-pointer"
-        :aria-label="t('board.addPage')"
-        @click="addPage"
-      >
-        <BIcon icon="PhPlus" class="size-3.5" />
-        <span class="hidden sm:inline">{{ t("board.addPage") }}</span>
-      </button>
-    </div>
-
-    <!-- Canvas Floating Zoom Pill: Shown on <lg screens (mobile & tablet) where zoom is not in header -->
-    <div
-      class="lg:hidden absolute bottom-16 sm:bottom-4 end-3 sm:end-4 z-10 flex items-center bg-white/95 dark:bg-slate-800/95 backdrop-blur-md rounded-2xl p-0.5 border border-slate-200/80 dark:border-slate-700/80 shadow-md select-none transition-opacity duration-300"
-      :class="isActivelyInteracting && 'opacity-20 pointer-events-none'"
-    >
-      <span v-tooltip.top="tt(t('board.zoomOut'))" class="inline-flex">
-        <button
-          type="button"
-          class="size-6 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center font-bold text-xs cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          :aria-label="t('board.zoomOut')"
-          :disabled="stageScale <= 0.25"
-          @click="zoomOut"
+      <!-- Secondary Wings: Stacked neatly above toolbar on <@4xl/wb, split left/right on @4xl/wb+ via `contents` -->
+      <div class="order-1 @4xl/wb:contents flex items-center justify-between gap-2 w-full">
+        <!-- Bottom Floating Navigation & Status Bar -->
+        <div
+          class="@4xl/wb:order-1 flex items-center gap-1 @xl/wb:gap-1.5 px-2 @xl/wb:px-2.5 py-1 @xl/wb:py-1.5 rounded-2xl bg-white/95 dark:bg-slate-800/95 backdrop-blur-md shadow-md border border-slate-200/80 dark:border-slate-700/80 text-xs select-none transition-opacity duration-300 shrink-0"
+          :class="isActivelyInteracting ? 'opacity-20 pointer-events-none' : 'pointer-events-auto'"
         >
-          −
-        </button>
-      </span>
-      <button
-        v-tooltip.top="tt(t('board.resetZoom'))"
-        type="button"
-        class="px-1.5 h-6 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-mono text-[11px] font-semibold flex items-center justify-center cursor-pointer transition-colors"
-        :aria-label="t('board.resetZoom')"
-        @click="resetZoom"
-      >
-        {{ Math.round(stageScale * 100) }}%
-      </button>
-      <span v-tooltip.top="tt(t('board.zoomIn'))" class="inline-flex">
-        <button
-          type="button"
-          class="size-6 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center font-bold text-xs cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          :aria-label="t('board.zoomIn')"
-          :disabled="stageScale >= 4"
-          @click="zoomIn"
-        >
-          +
-        </button>
-      </span>
-      <button
-        v-tooltip.top="tt(t('board.fitToContent'))"
-        type="button"
-        class="size-6 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center text-xs cursor-pointer transition-colors"
-        :aria-label="t('board.fitToContent')"
-        @click="fitToContent"
-      >
-        <BIcon icon="PhFrameCorners" class="size-3.5" />
-      </button>
-    </div>
+          <span v-tooltip.top="tt(t('board.prevPage'))" class="inline-flex">
+            <IconButton
+              icon="PhCaretLeft"
+              :label="t('board.prevPage')"
+              :disabled="currentPageIndex === 0"
+              icon-class="size-3.5"
+              class="hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30"
+              @click="currentPageIndex--"
+            />
+          </span>
 
-    <!-- Desktop Bottom Right Tool Mode Pill: Shown on >=lg screens where Zoom is in header -->
-    <div class="absolute bottom-4 end-4 z-10 hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-white/90 dark:bg-slate-800/90 backdrop-blur-md shadow-md border border-slate-200/80 dark:border-slate-700/80 text-xs text-slate-500 dark:text-slate-400 select-none">
-      <span class="font-medium text-slate-700 dark:text-slate-200">{{ activeToolLabel }}</span>
-      <span v-if="currentTool !== 'select' && currentTool !== 'pan'">&middot; {{ strokeWidth }}px</span>
+          <button
+            v-tooltip.top="tt(t('board.pages'))"
+            type="button"
+            class="px-2 py-0.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 font-semibold cursor-pointer text-slate-700 dark:text-slate-200 flex items-center gap-1"
+            :aria-label="t('board.pages')"
+            @click="pagesMenuRef?.toggle($event)"
+          >
+            <BIcon icon="PhFiles" class="size-3.5 text-chat-primary" />
+            <span>{{ currentPageIndex + 1 }} / {{ pages.length }}</span>
+          </button>
+
+          <span v-tooltip.top="tt(t('board.nextPage'))" class="inline-flex">
+            <IconButton
+              icon="PhCaretRight"
+              :label="t('board.nextPage')"
+              :disabled="currentPageIndex === pages.length - 1"
+              icon-class="size-3.5"
+              class="hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30"
+              @click="currentPageIndex++"
+            />
+          </span>
+
+          <div class="h-4 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
+
+          <button
+            v-tooltip.top="tt(t('board.addPage'))"
+            type="button"
+            class="flex items-center gap-1 px-2 py-0.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-chat-primary font-semibold cursor-pointer"
+            :aria-label="t('board.addPage')"
+            @click="addPage"
+          >
+            <BIcon icon="PhPlus" class="size-3.5" />
+            <span class="hidden @xl/wb:inline">{{ t("board.addPage") }}</span>
+          </button>
+        </div>
+
+        <!-- Canvas Floating Zoom Pill: Shown on <@4xl/wb containers where zoom is not in header -->
+        <div
+          class="@4xl/wb:hidden flex items-center bg-white/95 dark:bg-slate-800/95 backdrop-blur-md rounded-2xl p-0.5 border border-slate-200/80 dark:border-slate-700/80 shadow-md select-none transition-opacity duration-300 shrink-0"
+          :class="isActivelyInteracting ? 'opacity-20 pointer-events-none' : 'pointer-events-auto'"
+        >
+          <span v-tooltip.top="tt(t('board.zoomOut'))" class="inline-flex">
+            <button
+              type="button"
+              class="size-6 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center font-bold text-xs cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              :aria-label="t('board.zoomOut')"
+              :disabled="stageScale <= 0.25"
+              @click="zoomOut"
+            >
+              −
+            </button>
+          </span>
+          <button
+            v-tooltip.top="tt(t('board.resetZoom'))"
+            type="button"
+            class="px-1.5 h-6 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-mono text-[11px] font-semibold flex items-center justify-center cursor-pointer transition-colors"
+            :aria-label="t('board.resetZoom')"
+            @click="resetZoom"
+          >
+            {{ Math.round(stageScale * 100) }}%
+          </button>
+          <span v-tooltip.top="tt(t('board.zoomIn'))" class="inline-flex">
+            <button
+              type="button"
+              class="size-6 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center font-bold text-xs cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              :aria-label="t('board.zoomIn')"
+              :disabled="stageScale >= 4"
+              @click="zoomIn"
+            >
+              +
+            </button>
+          </span>
+          <button
+            v-tooltip.top="tt(t('board.fitToContent'))"
+            type="button"
+            class="size-6 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center text-xs cursor-pointer transition-colors"
+            :aria-label="t('board.fitToContent')"
+            @click="fitToContent"
+          >
+            <BIcon icon="PhFrameCorners" class="size-3.5" />
+          </button>
+        </div>
+
+        <!-- Desktop Bottom Right Tool Mode Pill: Shown on @4xl/wb+ containers where Zoom is in header -->
+        <div
+          class="hidden @4xl/wb:flex @4xl/wb:order-3 items-center gap-2 px-3 py-1.5 rounded-2xl bg-white/90 dark:bg-slate-800/90 backdrop-blur-md shadow-md border border-slate-200/80 dark:border-slate-700/80 text-xs text-slate-500 dark:text-slate-400 select-none shrink-0"
+          :class="isActivelyInteracting ? 'opacity-20 pointer-events-none' : 'pointer-events-auto'"
+        >
+          <span class="font-medium text-slate-700 dark:text-slate-200">{{ activeToolLabel }}</span>
+          <span v-if="currentTool !== 'select' && currentTool !== 'pan'">&middot; {{ strokeWidth }}px</span>
+        </div>
+      </div>
     </div>
 
     <!-- Shapes Popover -->

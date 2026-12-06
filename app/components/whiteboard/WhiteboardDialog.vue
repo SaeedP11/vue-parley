@@ -639,8 +639,24 @@ defineExpose({
           <div
             class="flex-1 h-full min-w-0 relative overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-900"
           >
+            <!-- Notice when another member shares whiteboard in parallel (docked above board, never covers header) -->
+            <div
+              v-if="otherWhiteboards.length > 0"
+              class="shrink-0 z-20 flex items-center justify-center gap-2 px-3 py-1.5 bg-indigo-950 border-b border-indigo-500/40 text-indigo-200 text-xs select-none"
+            >
+              <CallIcon name="whiteboard" class="size-3.5 text-indigo-400 shrink-0" />
+              <span class="truncate">{{ t("chat.call.stage.alsoSharingWhiteboard", { name: nameOf(otherWhiteboards[0]) }) }}</span>
+              <button
+                type="button"
+                class="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-[11px] transition-colors cursor-pointer shrink-0"
+                @click="isSidebarCollapsed = false; selectedMemberStream[otherWhiteboards[0].id] = 'whiteboard'"
+              >
+                {{ t("chat.call.stage.viewWhiteboard") }}
+              </button>
+            </div>
             <Whiteboard
               ref="whiteboardRef"
+              class="flex-1 min-h-0 !h-auto"
               :visible="isVisible"
               :initial-tool="initialTool"
               :initial-color="initialColor"
@@ -666,25 +682,10 @@ defineExpose({
               @toggle-sidebar="toggleSidebar"
               @close="close"
             />
-            <!-- Notice when another member shares whiteboard in parallel -->
-            <div
-              v-if="otherWhiteboards.length > 0"
-              class="absolute top-3 left-1/2 -translate-x-1/2 max-w-[calc(100%-2rem)] z-20 pointer-events-auto flex items-center gap-2 px-3 py-1.5 rounded-full bg-indigo-950/80 border border-indigo-500/40 backdrop-blur-md shadow-lg text-indigo-200 text-xs select-none"
-            >
-              <CallIcon name="whiteboard" class="size-3.5 text-indigo-400" />
-              <span>{{ t("chat.call.stage.alsoSharingWhiteboard", { name: nameOf(otherWhiteboards[0]) }) }}</span>
-              <button
-                type="button"
-                class="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-[11px] transition-colors cursor-pointer"
-                @click="isSidebarCollapsed = false; selectedMemberStream[otherWhiteboards[0].id] = 'whiteboard'"
-              >
-                {{ t("chat.call.stage.viewWhiteboard") }}
-              </button>
-            </div>
-            <!-- Your own camera, while the members list isn't showing it. -->
+            <!-- Your own camera, positioned above the bottom dock so it never covers Properties Bar or Zoom/Mode pills. -->
             <div
               v-if="selfTile"
-              class="absolute top-[calc(3.5rem+env(safe-area-inset-top,0px))] end-3 md:top-auto md:bottom-4 md:end-4 z-20 w-24 sm:w-32 md:w-40 aspect-video rounded-xl overflow-hidden bg-gray-950 border border-gray-700/60 shadow-lg pointer-events-none select-none transition-all"
+              class="absolute bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] lg:bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] end-3 md:end-4 z-20 w-24 sm:w-32 md:w-36 lg:w-40 aspect-video rounded-xl overflow-hidden bg-gray-950 border border-gray-700/60 shadow-lg pointer-events-none select-none transition-all"
               :class="!isSidebarCollapsed && 'md:hidden'"
               data-testid="whiteboard-self-view"
             >
