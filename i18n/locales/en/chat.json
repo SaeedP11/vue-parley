@@ -171,7 +171,8 @@
         "callServerUnavailable": "Could not get the call server credentials. Retrying…",
         "callServerUnreachable": "The call server is unreachable from this network, so the call may not connect.",
         "connectionFailed": "The connection was lost. Reconnecting…",
-        "callFull": "This call is full (up to {max} people)"
+        "callFull": "This call is full (up to {max} people)",
+        "replacedByAnotherDevice": "Call moved to another device"
       },
       "stage": {
         "returnToCall": "Return to call",

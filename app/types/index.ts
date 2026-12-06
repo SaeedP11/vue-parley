@@ -173,6 +173,14 @@ export interface CallHandlers {
   /** Optional end-to-end encryption configuration. */
   e2ee?: CallE2EEOptions;
   /**
+   * Optional pre-flight guard called before starting or joining a call.
+   * Return `false` to cancel (e.g. after a handoff confirmation dialog is declined).
+   */
+  beforeStartCall?: (event: {
+    channelId: string;
+    video: boolean;
+  }) => boolean | Promise<boolean>;
+  /**
    * Optional hook invoked when this client starts or ends a call, allowing hosts to
    * broadcast ongoing call state to members outside the LiveKit room.
    */
@@ -180,6 +188,8 @@ export interface CallHandlers {
     channelId: string;
     active: boolean;
     video: boolean;
+    /** `'replaced'` when disconnected because the same identity joined from another device. */
+    reason?: "ended" | "replaced";
   }) => void | Promise<void>;
   /** Logs LiveKit room, track, data, and media events to the console. */
   debug?: boolean;

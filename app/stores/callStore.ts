@@ -36,6 +36,8 @@ export const useCallStore = defineStore("call-modal", () => {
   const elapsedTime = ref(0);
   /** Whether the running call was started as a video call rather than a voice call. */
   const isVideoCall = ref(true);
+  /** How the most recent call ended (`'replaced'` when another device of the same user took over). */
+  const lastEndReason = ref<"ended" | "replaced" | null>(null);
 
   const stopTimer = () => {
     if (timerInterval.value) clearInterval(timerInterval.value);
@@ -54,7 +56,7 @@ export const useCallStore = defineStore("call-modal", () => {
   };
 
   /** Starts a call in conversation `id`; `video: false` joins with the camera off. */
-  const startCall = (id: string, { video = true }: { video?: boolean } = {}) => {
+  const startCall = async (id: string, { video = true }: { video?: boolean } = {}) => {
     // One call at a time; asking again just brings the running one back into view.
     if (isActive.value) {
       isMinimized.value = false;
@@ -74,6 +76,12 @@ export const useCallStore = defineStore("call-modal", () => {
 
     const callHandlers = handlers;
     const current = ++attempt;
+    if (callHandlers.beforeStartCall) {
+      const allowed = await callHandlers.beforeStartCall({ channelId: id, video });
+      if (!allowed || current !== attempt || isActive.value) return;
+    }
+
+    lastEndReason.value = null;
     startTimer();
     channelId.value = id;
     isVideoCall.value = video;
@@ -96,6 +104,9 @@ export const useCallStore = defineStore("call-modal", () => {
         onFull: () => {
           if (current === attempt) endCall();
         },
+        onReplaced: () => {
+          if (current === attempt) endCall("replaced");
+        },
       });
       // Streams and connections inside must not be made deeply reactive.
       session.value = markRaw(call);
@@ -103,9 +114,10 @@ export const useCallStore = defineStore("call-modal", () => {
     });
   };
 
-  const endCall = () => {
+  const endCall = (reason: "ended" | "replaced" = "ended") => {
     attempt++;
-    session.value?.end();
+    lastEndReason.value = reason;
+    session.value?.end(reason);
     session.value = null;
     stopTimer();
     isActive.value = false;
@@ -195,6 +207,7 @@ export const useCallStore = defineStore("call-modal", () => {
     elapsedTime,
     channelId,
     isVideoCall,
+    lastEndReason,
     setHandlers,
     startCall,
     endCall,

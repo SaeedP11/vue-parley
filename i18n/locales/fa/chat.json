@@ -171,7 +171,8 @@
         "callServerUnavailable": "دریافت اطلاعات سرور تماس ممکن نشد. در حال تلاش دوباره…",
         "callServerUnreachable": "سرور تماس از این شبکه در دسترس نیست و ممکن است تماس برقرار نشود.",
         "connectionFailed": "اتصال قطع شد. در حال اتصال دوباره…",
-        "callFull": "این تماس پر است (حداکثر {max} نفر)"
+        "callFull": "این تماس پر است (حداکثر {max} نفر)",
+        "replacedByAnotherDevice": "تماس به دستگاه دیگری منتقل شد"
       },
       "stage": {
         "returnToCall": "بازگشت به تماس",

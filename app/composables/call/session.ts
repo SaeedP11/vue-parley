@@ -2,6 +2,7 @@ import { computed, effectScope, markRaw, ref, shallowRef, watch } from "vue";
 import {
   AudioPresets,
   ConnectionState,
+  DisconnectReason,
   ExternalE2EEKeyProvider,
   isE2EESupported,
   Room,
@@ -41,6 +42,8 @@ export interface CallSessionOptions {
   video?: boolean;
   /** We turned out to be one too many for the call's cap and are leaving it (`phase` "full"). */
   onFull?: () => void;
+  /** Disconnected because the same participant identity joined from another device. */
+  onReplaced?: () => void;
 }
 
 /** One person (or device) in the call, the user included. */
@@ -478,9 +481,14 @@ export function createCallSession(opts: CallSessionOptions) {
       .on(RoomEvent.EncryptionError, (err) => {
         log("E2EE encryption error:", err);
       })
-      .on(RoomEvent.Disconnected, () => {
+      .on(RoomEvent.Disconnected, (reason) => {
         isConnected.value = false;
         isReconnecting.value = false;
+        if (reason === DisconnectReason.DUPLICATE_IDENTITY && !ended) {
+          notifyOnce("chat.call.errors.replacedByAnotherDevice");
+          end("replaced");
+          opts.onReplaced?.();
+        }
       });
 
     return lkRoom;
@@ -702,7 +710,7 @@ export function createCallSession(opts: CallSessionOptions) {
   }
 
   /** Leaves the LiveKit room, releases camera and mic, and cleans up resources. */
-  function end() {
+  function end(reason: "ended" | "replaced" = "ended") {
     if (ended) return;
     ended = true;
     finalPhase.value ??= "ended";
@@ -732,6 +740,7 @@ export function createCallSession(opts: CallSessionOptions) {
       channelId: channel,
       active: false,
       video: opts.video ?? true,
+      reason,
     });
   }
 
