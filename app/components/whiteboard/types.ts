@@ -139,3 +139,41 @@ export interface WhiteboardPage {
   history: WhiteboardShape[][];
   redoHistory: WhiteboardShape[][];
 }
+
+export type WhiteboardStreamQuality = "low" | "medium" | "high";
+
+export interface WhiteboardQualityPreset {
+  key: WhiteboardStreamQuality;
+  maxWidth: number;
+  maxHeight: number;
+  fps: number;
+  maxBitrate: number;
+  shortLabel: string;
+}
+
+export const WHITEBOARD_QUALITY_PRESETS: Record<WhiteboardStreamQuality, WhiteboardQualityPreset> = {
+  low: {
+    key: "low",
+    maxWidth: 854,
+    maxHeight: 480,
+    fps: 8,
+    maxBitrate: 300_000,
+    shortLabel: "480p",
+  },
+  medium: {
+    key: "medium",
+    maxWidth: 1280,
+    maxHeight: 720,
+    fps: 15,
+    maxBitrate: 800_000,
+    shortLabel: "720p",
+  },
+  high: {
+    key: "high",
+    maxWidth: 1920,
+    maxHeight: 1080,
+    fps: 24,
+    maxBitrate: 1_800_000,
+    shortLabel: "1080p",
+  },
+};

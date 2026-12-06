@@ -31,6 +31,7 @@ import { createLogger, readDebugFlag } from "~/utils/logger";
 import { useCallMedia } from "./media";
 import { byJoinOrder, maxParticipantsOf } from "./limits";
 import { registerLiveKitVideoTrack } from "./trackRegistry";
+import { WHITEBOARD_QUALITY_PRESETS, type WhiteboardStreamQuality } from "~/components/whiteboard/types";
 
 export interface CallSessionOptions {
   handlers: CallHandlers;
@@ -591,8 +592,9 @@ export function createCallSession(opts: CallSessionOptions) {
   }
 
   /** Publishes a canvas-captured whiteboard stream into the LiveKit room. */
-  async function startWhiteboardShare(stream: MediaStream) {
+  async function startWhiteboardShare(stream: MediaStream, quality: WhiteboardStreamQuality = "medium") {
     if (ended || !room.value) return;
+    const preset = WHITEBOARD_QUALITY_PRESETS[quality] ?? WHITEBOARD_QUALITY_PRESETS.medium;
     const shared = media.startWhiteboardShare(stream, () => {
       void stopWhiteboardShare();
     });
@@ -602,7 +604,45 @@ export function createCallSession(opts: CallSessionOptions) {
       whiteboardPub = await room.value.localParticipant.publishTrack(videoTrack, {
         source: Track.Source.Unknown,
         name: WHITEBOARD_TRACK_NAME,
+        videoEncoding: {
+          maxBitrate: preset.maxBitrate,
+          maxFramerate: preset.fps,
+        },
+        degradationPreference: "maintain-resolution",
       });
+    }
+  }
+
+  /** Updates the active whiteboard stream track and LiveKit sender encoding for a new quality preset. */
+  async function setWhiteboardQuality(quality: WhiteboardStreamQuality, newStream: MediaStream | null) {
+    if (ended) return;
+    const preset = WHITEBOARD_QUALITY_PRESETS[quality] ?? WHITEBOARD_QUALITY_PRESETS.medium;
+    if (newStream) {
+      media.replaceWhiteboardStream(newStream, () => {
+        void stopWhiteboardShare();
+      });
+    }
+    const localTrack = whiteboardPub?.track;
+    if (!localTrack || !room.value) return;
+    const nextVideoTrack = newStream?.getVideoTracks()[0];
+    if (nextVideoTrack) {
+      await localTrack.replaceTrack(nextVideoTrack);
+    }
+    const sender = localTrack.sender;
+    if (sender && typeof sender.getParameters === "function" && typeof sender.setParameters === "function") {
+      try {
+        const params = sender.getParameters();
+        if (params.encodings?.length) {
+          params.encodings = params.encodings.map((enc) => ({
+            ...enc,
+            maxBitrate: preset.maxBitrate,
+            maxFramerate: preset.fps,
+          }));
+          await sender.setParameters(params);
+        }
+      } catch (err) {
+        log("failed to update whiteboard sender encoding:", err);
+      }
     }
   }
 
@@ -772,6 +812,7 @@ export function createCallSession(opts: CallSessionOptions) {
     end,
     toggleScreenShare,
     startWhiteboardShare,
+    setWhiteboardQuality,
     stopWhiteboardShare,
     switchCamera,
     flipCamera,

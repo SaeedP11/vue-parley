@@ -10,6 +10,7 @@ import CallParticipants from "./CallParticipants.vue";
 import CallStage, { type CallStageAction } from "./CallStage.vue";
 import CallStageMini from "./CallStageMini.vue";
 import WhiteboardDialog from "../whiteboard/WhiteboardDialog.vue";
+import type { WhiteboardStreamQuality } from "../whiteboard/types";
 import { useCallMain } from "~/composables/call/useCallMain";
 
 /** The running call: `CallStage` on screen, `CallStageMini` while minimized. */
@@ -103,11 +104,17 @@ const onCloseWhiteboard = () => {
   callStore.session?.stopWhiteboardShare();
 };
 
+const whiteboardQuality = ref<WhiteboardStreamQuality>("medium");
+
 const onStartWhiteboardStream = async (stream: MediaStream) => {
-  await callStore.session?.startWhiteboardShare(stream);
+  await callStore.session?.startWhiteboardShare(stream, whiteboardQuality.value);
 };
 const onStopWhiteboardStream = () => {
   callStore.session?.stopWhiteboardShare();
+};
+const onWhiteboardQualityChange = async (quality: WhiteboardStreamQuality, stream: MediaStream | null) => {
+  whiteboardQuality.value = quality;
+  await callStore.session?.setWhiteboardQuality(quality, stream);
 };
 </script>
 
@@ -158,6 +165,8 @@ const onStopWhiteboardStream = () => {
     :participants="participants"
     @stream-start="onStartWhiteboardStream"
     @stream-stop="onStopWhiteboardStream"
+    @update:stream-quality="whiteboardQuality = $event"
+    @stream-quality-change="onWhiteboardQualityChange"
     @close="onCloseWhiteboard"
   />
 </template>

@@ -1,4 +1,3 @@
-import { nodePolyfills } from "vite-plugin-node-polyfills";
 import Components from "unplugin-vue-components/vite";
 import AutoImport from "unplugin-auto-import/vite";
 import { fileURLToPath, URL } from "node:url";
@@ -15,8 +14,6 @@ export default defineConfig({
   plugins: [
     vue(),
     tailwindcss(),
-    // Only for legacy.html: simple-peer needs Node built-ins. The library itself doesn't.
-    nodePolyfills(),
     AutoImport({ imports: ["vue", "@vueuse/core"], dts: false }),
     Components({
       dirs: [root("app/components/global")],
@@ -33,7 +30,6 @@ export default defineConfig({
   },
   server: { port: 5179, strictPort: true },
   // Pre-bundled at startup: found lazily, Vite would re-optimise and reload the page in the middle
-  // of the first test that needs one. legacy.html (the previous, simple-peer based release) needs
-  // simple-peer; the call view, loaded only once a call starts, needs the drawer.
-  optimizeDeps: { include: ["simple-peer", "primevue/drawer"] },
+  // of the first test that needs one (the call view, loaded only once a call starts, needs the drawer).
+  optimizeDeps: { include: ["primevue/drawer"] },
 });

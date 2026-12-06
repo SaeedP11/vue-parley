@@ -560,6 +560,30 @@ export function useCallMedia({ notify, isMobile, onTrackAdded }: MediaOptions) {
     return stream;
   }
 
+  /** Replaces the active whiteboard stream in-place (e.g. when switching stream quality). */
+  function replaceWhiteboardStream(stream: MediaStream, onEnded?: () => void) {
+    const prev = whiteboardStream.value;
+    if (prev && prev !== stream) {
+      prev.getTracks().forEach((track) => {
+        track.onended = null;
+      });
+    }
+    whiteboardStream.value = stream;
+    const trackId = stream.getVideoTracks()[0]?.id;
+    trackTypes.value = [
+      ...trackTypes.value.filter((t) => t.type !== "whiteboard"),
+      { id: stream.id, trackId, type: "whiteboard" },
+    ];
+    stream.getTracks().forEach((track) => {
+      track.onended = () => {
+        onEnded?.();
+        stopWhiteboardShare();
+      };
+    });
+    isWhiteboardSharing.value = true;
+    return stream;
+  }
+
   /** Stops sharing the whiteboard; returns the stream that was shared so peers can drop it. */
   function stopWhiteboardShare() {
     const stream = whiteboardStream.value;
@@ -645,6 +669,7 @@ export function useCallMedia({ notify, isMobile, onTrackAdded }: MediaOptions) {
     startScreenShare,
     stopScreenShare,
     startWhiteboardShare,
+    replaceWhiteboardStream,
     stopWhiteboardShare,
     toggleFlashlight,
     stopAll,

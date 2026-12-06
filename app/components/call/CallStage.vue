@@ -8,6 +8,7 @@ import { onClickOutside, onKeyStroke, useFullscreen } from "@vueuse/core";
 import CallIcon from "./CallIcon.vue";
 import CallStageVideo from "./CallStageVideo.vue";
 import WhiteboardDialog from "~/components/whiteboard/WhiteboardDialog.vue";
+import type { WhiteboardStreamQuality } from "~/components/whiteboard/types";
 import { screenKey, whiteboardKey, useCallMain } from "~/composables/call/useCallMain";
 import { useCallNotices } from "~/composables/call/useCallNotices";
 
@@ -316,12 +317,19 @@ const onCloseWhiteboard = () => {
   session.stopWhiteboardShare();
 };
 
+const whiteboardQuality = ref<WhiteboardStreamQuality>("medium");
+
 const onStartWhiteboardStream = async (stream: MediaStream) => {
-  await session.startWhiteboardShare(stream);
+  await session.startWhiteboardShare(stream, whiteboardQuality.value);
 };
 
 const onStopWhiteboardStream = () => {
   session.stopWhiteboardShare();
+};
+
+const onWhiteboardQualityChange = async (quality: WhiteboardStreamQuality, stream: MediaStream | null) => {
+  whiteboardQuality.value = quality;
+  await session.setWhiteboardQuality(quality, stream);
 };
 
 const moreOpen = ref(false);
@@ -944,6 +952,8 @@ const onExtraClick = (event: MouseEvent) => {
       :participants="participants"
       @stream-start="onStartWhiteboardStream"
       @stream-stop="onStopWhiteboardStream"
+      @update:stream-quality="whiteboardQuality = $event"
+      @stream-quality-change="onWhiteboardQualityChange"
       @close="onCloseWhiteboard"
     />
   </section>

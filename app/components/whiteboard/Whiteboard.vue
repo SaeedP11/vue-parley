@@ -43,6 +43,7 @@ import type {
   WhiteboardTool,
   WhiteboardShape,
   WhiteboardPage,
+  WhiteboardStreamQuality,
   LineShape,
   RectShape,
   CircleShape,
@@ -54,6 +55,7 @@ import type {
   CanvasTheme,
   GridStyle,
 } from "./types";
+import { WHITEBOARD_QUALITY_PRESETS } from "./types";
 import useLocalI18n, { useDirection } from "~/composables/useLocalI18n";
 import { callPaintBoard } from "@i18n/locales";
 import { useAppToast } from "~/composables/useAppToast";
@@ -80,6 +82,8 @@ export interface WhiteboardExposed {
   getStream: (fps?: number) => MediaStream | null;
   startStream: () => boolean;
   stopStream: () => void;
+  streamQuality: Readonly<import("vue").Ref<WhiteboardStreamQuality>>;
+  setStreamQuality: (quality: WhiteboardStreamQuality) => void;
   downloadImage: (format?: "png" | "jpeg") => void;
   copyImageToClipboard: () => Promise<void>;
   clear: () => void;
@@ -97,6 +101,8 @@ const props = withDefaults(
     initialTool?: WhiteboardTool;
     initialColor?: string;
     initialSize?: number;
+    initialQuality?: WhiteboardStreamQuality;
+    streamQuality?: WhiteboardStreamQuality;
     showClose?: boolean;
     maximizable?: boolean;
     streamActive?: boolean;
@@ -114,6 +120,8 @@ const props = withDefaults(
     initialTool: "pen",
     initialColor: "#2563eb",
     initialSize: 4,
+    initialQuality: "medium",
+    streamQuality: undefined,
     showClose: false,
     maximizable: false,
     streamActive: false,
@@ -133,6 +141,8 @@ const emit = defineEmits<{
   (e: "streamStart", stream: MediaStream): void;
   (e: "streamStop"): void;
   (e: "update:streamActive", val: boolean): void;
+  (e: "update:streamQuality", val: WhiteboardStreamQuality): void;
+  (e: "streamQualityChange", quality: WhiteboardStreamQuality, stream: MediaStream | null): void;
   (e: "maximize", maximized: boolean): void;
   (e: "fullWindow", fullWindow: boolean): void;
   (e: "toggleSidebar"): void;
@@ -162,6 +172,45 @@ const fillColorPopoverRef = useTemplateRef<InstanceType<typeof Popover>>("fillCo
 const sizePopoverRef = useTemplateRef<InstanceType<typeof Popover>>("sizePopover");
 const pagesMenuRef = useTemplateRef<InstanceType<typeof Menu>>("pagesMenu");
 const overflowMenuRef = useTemplateRef<InstanceType<typeof Menu>>("overflowMenu");
+const qualityPopoverRef = useTemplateRef<InstanceType<typeof Popover>>("qualityPopover");
+
+const QUALITY_STORAGE_KEY = "parley:whiteboard:stream-quality";
+const readStoredQuality = (): WhiteboardStreamQuality | null => {
+  if (typeof window === "undefined") return null;
+  try {
+    const val = window.localStorage?.getItem(QUALITY_STORAGE_KEY);
+    return val === "low" || val === "medium" || val === "high" ? val : null;
+  } catch {
+    return null;
+  }
+};
+const internalQuality = ref<WhiteboardStreamQuality>(
+  props.streamQuality ?? readStoredQuality() ?? props.initialQuality ?? "medium",
+);
+const effectiveQuality = computed<WhiteboardStreamQuality>({
+  get: () => props.streamQuality ?? internalQuality.value,
+  set: (val) => {
+    internalQuality.value = val;
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage?.setItem(QUALITY_STORAGE_KEY, val);
+      } catch {
+        // ignore storage errors
+      }
+    }
+    emit("update:streamQuality", val);
+  },
+});
+const activeQualityPreset = computed(() => WHITEBOARD_QUALITY_PRESETS[effectiveQuality.value]);
+const qualityOptions: Array<{
+  key: WhiteboardStreamQuality;
+  labelKey: string;
+  meta: string;
+}> = [
+  { key: "low", labelKey: "board.qualityLow", meta: "480p · 8 fps" },
+  { key: "medium", labelKey: "board.qualityMedium", meta: "720p · 15 fps" },
+  { key: "high", labelKey: "board.qualityHigh", meta: "1080p · 24 fps" },
+];
 
 // Canvas Dimensions
 const stageSize = reactive({
@@ -2068,7 +2117,6 @@ let isDirty = true;
 let lastFrameTime = 0;
 let lastHeartbeatTime = 0;
 
-const ACTIVE_FRAME_INTERVAL = 66; // ~15 fps active drawing: cuts rendering load and bandwidth while keeping pen strokes fluid
 const IDLE_HEARTBEAT_INTERVAL = 1000;
 
 function markDirty() {
@@ -2084,8 +2132,7 @@ function renderCompositedFrame() {
   const stageW = stage.width() || stageSize.width || 1280;
   const stageH = stage.height() || stageSize.height || 720;
 
-  const MAX_W = 1280;
-  const MAX_H = 720;
+  const { maxWidth: MAX_W, maxHeight: MAX_H } = activeQualityPreset.value;
   const scale = Math.min(1, MAX_W / Math.max(1, stageW), MAX_H / Math.max(1, stageH));
   const targetW = Math.max(320, Math.round(stageW * scale));
   const targetH = Math.max(240, Math.round(stageH * scale));
@@ -2153,8 +2200,9 @@ function startLoop() {
   const tick = (now: number) => {
     const elapsedSinceLast = now - lastFrameTime;
     const elapsedSinceHeartbeat = now - lastHeartbeatTime;
+    const activeFrameInterval = Math.max(16, Math.round(1000 / activeQualityPreset.value.fps));
 
-    if (isDirty && elapsedSinceLast >= ACTIVE_FRAME_INTERVAL) {
+    if (isDirty && elapsedSinceLast >= activeFrameInterval) {
       renderCompositedFrame();
       lastFrameTime = now;
       lastHeartbeatTime = now;
@@ -2217,7 +2265,7 @@ watch(
   },
 );
 
-function getStream(fps = 10): MediaStream | null {
+function getStream(fps?: number): MediaStream | null {
   if (!isWhiteboardInView.value) return null;
   const stage = stageRef.value?.getStage();
   if (!stage) return null;
@@ -2234,10 +2282,11 @@ function getStream(fps = 10): MediaStream | null {
     document.body.appendChild(streamCanvas);
   }
 
+  const preset = activeQualityPreset.value;
   const stageW = stage.width() || stageSize.width || 1280;
   const stageH = stage.height() || stageSize.height || 720;
-  const MAX_W = 1280;
-  const MAX_H = 720;
+  const MAX_W = preset.maxWidth;
+  const MAX_H = preset.maxHeight;
   const scale = Math.min(1, MAX_W / Math.max(1, stageW), MAX_H / Math.max(1, stageH));
   streamCanvas.width = Math.max(320, Math.round(stageW * scale));
   streamCanvas.height = Math.max(240, Math.round(stageH * scale));
@@ -2252,12 +2301,13 @@ function getStream(fps = 10): MediaStream | null {
     return null;
   }
 
-  const stream: MediaStream = captureFn.call(canvasWithStream, fps);
+  const stream: MediaStream = captureFn.call(canvasWithStream, fps ?? preset.fps);
   activeStream = stream;
   const track = stream.getVideoTracks()[0];
   if (track) {
     activeStreamTrack = track;
     track.addEventListener("ended", () => {
+      if (activeStreamTrack !== track) return;
       stopActiveStream();
       emit("streamStop");
       emit("update:streamActive", false);
@@ -2267,9 +2317,51 @@ function getStream(fps = 10): MediaStream | null {
   return stream;
 }
 
+function setStreamQuality(quality: WhiteboardStreamQuality) {
+  qualityPopoverRef.value?.hide();
+  if (effectiveQuality.value === quality) return;
+  effectiveQuality.value = quality;
+
+  const preset = WHITEBOARD_QUALITY_PRESETS[quality];
+  markDirty();
+
+  if (effectiveStreamActive.value && streamCanvas) {
+    renderCompositedFrame();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const canvasWithStream = streamCanvas as any;
+    const captureFn = canvasWithStream.captureStream || canvasWithStream.mozCaptureStream;
+    if (typeof captureFn === "function") {
+      const oldTrack = activeStreamTrack;
+      const oldStream = activeStream;
+      const newStream: MediaStream = captureFn.call(canvasWithStream, preset.fps);
+      const newTrack = newStream.getVideoTracks()[0] ?? null;
+      activeStream = newStream;
+      activeStreamTrack = newTrack;
+      if (newTrack) {
+        newTrack.addEventListener("ended", () => {
+          if (activeStreamTrack !== newTrack) return;
+          stopActiveStream();
+          emit("streamStop");
+          emit("update:streamActive", false);
+        });
+      }
+      if (oldTrack && oldTrack !== newTrack) oldTrack.stop();
+      if (oldStream && oldStream !== newStream) {
+        oldStream.getTracks().forEach((t) => {
+          if (t !== newTrack) t.stop();
+        });
+      }
+      emit("streamQualityChange", quality, newStream);
+      return;
+    }
+  }
+  emit("streamQualityChange", quality, null);
+}
+
 function startStream(): boolean {
   if (!isWhiteboardInView.value) return false;
   if (activeStream && (isStreamActiveInternal.value || props.streamActive)) return true;
+  emit("update:streamQuality", effectiveQuality.value);
   const stream = getStream();
   if (stream) {
     isStreamActiveInternal.value = true;
@@ -2555,6 +2647,8 @@ defineExpose<WhiteboardExposed>({
   getStream,
   startStream,
   stopStream,
+  streamQuality: effectiveQuality,
+  setStreamQuality,
   downloadImage,
   copyImageToClipboard,
   clear,
@@ -2601,15 +2695,30 @@ defineExpose<WhiteboardExposed>({
           <span class="truncate max-w-[100px] md:max-w-[140px] xl:max-w-[180px] hidden sm:inline">{{ title || t("board.title") }}</span>
         </div>
 
-        <!-- Live HD Badge if streamActive -->
-        <div
-          v-if="effectiveStreamActive"
-          v-tooltip.bottom="tt(t('board.streaming'))"
-          class="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-[11px] font-bold select-none shrink-0"
+        <!-- Stream Quality / Live Badge -->
+        <button
+          v-if="allowStream || effectiveStreamActive"
+          v-tooltip.bottom="tt(t('board.streamQuality'))"
+          type="button"
+          data-testid="whiteboard-quality-btn"
+          class="flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-bold select-none shrink-0 cursor-pointer transition-colors"
+          :class="
+            effectiveStreamActive
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20'
+              : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-chat-primary/40'
+          "
+          :aria-label="t('board.streamQuality')"
+          @click="qualityPopoverRef?.toggle($event)"
         >
-          <span class="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-          <span class="hidden sm:inline">{{ t("board.liveHd") }}</span>
-        </div>
+          <span
+            v-if="effectiveStreamActive"
+            class="size-1.5 rounded-full bg-emerald-500 animate-pulse"
+          />
+          <BIcon v-else icon="PhSlidersHorizontal" class="size-3.5" />
+          <span v-if="effectiveStreamActive" class="hidden sm:inline">{{ t("board.live") }} ·</span>
+          <span>{{ activeQualityPreset.shortLabel }}</span>
+          <BIcon icon="PhCaretDown" class="size-3 opacity-70" />
+        </button>
 
         <div class="h-4 w-[1px] bg-gray-200 dark:bg-gray-800 mx-0.5 hidden sm:block" />
 
@@ -3726,6 +3835,38 @@ defineExpose<WhiteboardExposed>({
             {{ w }}
           </button>
         </div>
+      </div>
+    </Popover>
+
+    <!-- Stream Quality Popover -->
+    <Popover ref="qualityPopover" :dir="dir" class="vue-chat">
+      <div class="w-52 p-1 flex flex-col gap-0.5" data-testid="whiteboard-quality-menu">
+        <div class="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 select-none">
+          {{ t("board.streamQuality") }}
+        </div>
+        <button
+          v-for="opt in qualityOptions"
+          :key="opt.key"
+          type="button"
+          :data-testid="`whiteboard-quality-${opt.key}`"
+          class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer text-start w-full"
+          :class="
+            effectiveQuality === opt.key
+              ? 'bg-chat-primary/10 text-chat-primary font-semibold'
+              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+          "
+          @click="setStreamQuality(opt.key)"
+        >
+          <div class="flex flex-col min-w-0">
+            <span class="truncate">{{ t(opt.labelKey) }}</span>
+            <span class="text-[10px] text-slate-400 dark:text-slate-500 font-mono">{{ opt.meta }}</span>
+          </div>
+          <BIcon
+            v-if="effectiveQuality === opt.key"
+            icon="PhCheck"
+            class="size-4 shrink-0 text-chat-primary"
+          />
+        </button>
       </div>
     </Popover>
 

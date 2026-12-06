@@ -2,7 +2,7 @@
 import { ref, computed, watch, nextTick, onBeforeUnmount, onMounted, reactive } from "vue";
 import { useEventListener, useMediaQuery, useWindowSize } from "@vueuse/core";
 import Whiteboard, { type WhiteboardExposed } from "./Whiteboard.vue";
-import type { WhiteboardTool } from "./types";
+import type { WhiteboardStreamQuality, WhiteboardTool } from "./types";
 import BIcon from "~/components/global/BIcon.vue";
 import CallStageVideo from "~/components/call/CallStageVideo.vue";
 import CallIcon from "~/components/call/CallIcon.vue";
@@ -33,6 +33,8 @@ const props = withDefaults(
     title?: string;
     streamActive?: boolean;
     allowStream?: boolean;
+    initialQuality?: WhiteboardStreamQuality;
+    streamQuality?: WhiteboardStreamQuality;
     participants?: Participant[];
     draggable?: boolean;
     resizable?: boolean;
@@ -49,6 +51,8 @@ const props = withDefaults(
     title: "",
     streamActive: false,
     allowStream: true,
+    initialQuality: "medium",
+    streamQuality: undefined,
     participants: undefined,
     draggable: true,
     resizable: true,
@@ -66,6 +70,8 @@ const emit = defineEmits<{
   (e: "streamStart", stream: MediaStream): void;
   (e: "streamStop"): void;
   (e: "update:streamActive", val: boolean): void;
+  (e: "update:streamQuality", val: WhiteboardStreamQuality): void;
+  (e: "streamQualityChange", quality: WhiteboardStreamQuality, stream: MediaStream | null): void;
 }>();
 
 const isVisible = computed({
@@ -501,6 +507,7 @@ defineExpose({
   getStream: (fps = 10) => whiteboardRef.value?.getStream(fps) ?? null,
   startStream: () => whiteboardRef.value?.startStream() ?? false,
   stopStream: () => whiteboardRef.value?.stopStream(),
+  setStreamQuality: (quality: WhiteboardStreamQuality) => whiteboardRef.value?.setStreamQuality(quality),
   downloadImage: (format?: "png" | "jpeg") => whiteboardRef.value?.downloadImage(format),
   copyImageToClipboard: () => whiteboardRef.value?.copyImageToClipboard(),
   clear: () => whiteboardRef.value?.clear(),
@@ -643,6 +650,8 @@ defineExpose({
               :is-full-window="isFullWindow"
               :stream-active="streamActive"
               :allow-stream="allowStream"
+              :initial-quality="initialQuality"
+              :stream-quality="streamQuality"
               :has-participants="displayParticipants.length > 0"
               :participants-count="displayParticipants.length"
               :is-sidebar-open="!isSidebarCollapsed && displayParticipants.length > 0"
@@ -650,6 +659,8 @@ defineExpose({
               @stream-start="emit('streamStart', $event)"
               @stream-stop="emit('streamStop')"
               @update:stream-active="emit('update:streamActive', $event)"
+              @update:stream-quality="emit('update:streamQuality', $event)"
+              @stream-quality-change="(q, s) => emit('streamQualityChange', q, s)"
               @full-window="toggleFullWindow"
               @maximize="toggleFullWindow"
               @toggle-sidebar="toggleSidebar"
@@ -743,6 +754,22 @@ defineExpose({
                   :mirrored="(selectedMemberStream[tile.id] ?? 'camera') === 'camera' && isMirrored(tile)"
                 />
 
+                <!-- Camera Off fallback with avatar -->
+                <div
+                  v-else
+                  class="absolute inset-0 flex flex-col items-center justify-center bg-gray-900 text-gray-300 select-none"
+                >
+                  <div
+                    class="size-11 rounded-full flex items-center justify-center font-bold text-base text-white shadow-inner bg-gray-800 border border-gray-700"
+                  >
+                    {{ initialsOf(tile) || nameOf(tile).charAt(0) }}
+                  </div>
+                  <span class="mt-1.5 text-[11px] text-gray-400 flex items-center gap-1 font-medium">
+                    <CallIcon name="videocamOff" class="size-3.5 text-gray-500" />
+                    {{ t("chat.call.cameraOff") }}
+                  </span>
+                </div>
+
                 <!-- Stream Switcher on card -->
                 <div
                   v-if="hasTileScreen(tile) || hasTileWhiteboard(tile)"
@@ -777,22 +804,6 @@ defineExpose({
                   >
                     <CallIcon name="whiteboard" class="size-3" />
                   </button>
-                </div>
-
-                <!-- Camera Off fallback with avatar -->
-                <div
-                  v-else
-                  class="absolute inset-0 flex flex-col items-center justify-center bg-gray-900 text-gray-300 select-none"
-                >
-                  <div
-                    class="size-11 rounded-full flex items-center justify-center font-bold text-base text-white shadow-inner bg-gray-800 border border-gray-700"
-                  >
-                    {{ initialsOf(tile) || nameOf(tile).charAt(0) }}
-                  </div>
-                  <span class="mt-1.5 text-[11px] text-gray-400 flex items-center gap-1 font-medium">
-                    <CallIcon name="videocamOff" class="size-3.5 text-gray-500" />
-                    {{ t("chat.call.cameraOff") }}
-                  </span>
                 </div>
 
                 <!-- Reconnecting indicator -->
