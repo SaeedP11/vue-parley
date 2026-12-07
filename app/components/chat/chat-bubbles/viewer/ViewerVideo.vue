@@ -8,26 +8,49 @@
  * - Presentational islands: ViewerVideoError, ViewerVideoOverlay,
  *   ViewerVideoControls -> ViewerVideoSeekbar
  */
-import { useTemplateRef } from "vue";
+import { useTemplateRef, watch } from "vue";
 import { useSwipe } from "@vueuse/core";
 import ViewerVideoControls from "./ViewerVideoControls.vue";
 import ViewerVideoError from "./ViewerVideoError.vue";
 import ViewerVideoOverlay from "./ViewerVideoOverlay.vue";
 import { provideVideoPlayer } from "~/composables/chat/useVideoPlayer";
 
+export interface VideoTrack {
+  src: string;
+  srclang: string;
+  label: string;
+  default?: boolean;
+}
+
 const props = withDefaults(
   defineProps<{
     src: string;
+    poster?: string;
+    startTime?: number;
+    startPercent?: number;
+    muted?: boolean;
+    loop?: boolean;
+    tracks?: VideoTrack[];
     hasMultipleItems?: boolean;
     showThumbnails?: boolean;
     autoplay?: boolean;
     embedded?: boolean;
+    persistPreferences?: boolean;
+    seekableFallback?: boolean;
   }>(),
   {
+    poster: undefined,
+    startTime: undefined,
+    startPercent: undefined,
+    muted: undefined,
+    loop: false,
+    tracks: undefined,
     hasMultipleItems: false,
     showThumbnails: false,
     autoplay: true,
     embedded: false,
+    persistPreferences: true,
+    seekableFallback: true,
   },
 );
 
@@ -38,13 +61,25 @@ const emit = defineEmits<{
   pause: [];
   ended: [];
   error: [];
+  timeupdate: [payload: { currentTime: number; duration: number }];
+  loadedmetadata: [duration: number];
+  ratechange: [rate: number];
 }>();
 
 const frame = useTemplateRef<HTMLElement>("frame");
 const video = useTemplateRef<HTMLVideoElement>("video");
 
+let startTimeApplied = false;
+watch(
+  () => props.src,
+  () => {
+    startTimeApplied = false;
+  },
+);
+
 const {
   playbackSrc,
+  duration,
   isPlaying,
   isEnded,
   isSeeking,
@@ -54,9 +89,9 @@ const {
   volume,
   isFullscreen,
   showControls,
-  onTimeUpdate,
+  onTimeUpdate: handleTimeUpdate,
   updateBuffered,
-  onMetadata,
+  onMetadata: handleMetadata,
   onEnded,
   onVideoClick,
   onMouseMove,
@@ -67,13 +102,52 @@ const {
   hasMultipleItems: () => props.hasMultipleItems,
   autoplay: () => props.autoplay,
   embedded: () => props.embedded,
+  seekableFallback: () => props.seekableFallback,
+  persistPreferences: () => props.persistPreferences,
+  initialMuted: () => props.muted,
+  onRateChange: (rate) => emit("ratechange", rate),
   frame,
   video,
 });
 
+const onMetadata = () => {
+  handleMetadata();
+  const el = video.value;
+  if (!el) return;
+  if (!startTimeApplied && Number.isFinite(el.duration) && el.duration > 0) {
+    if (props.startTime && props.startTime > 0 && props.startTime < el.duration) {
+      el.currentTime = props.startTime;
+      startTimeApplied = true;
+    } else if (props.startPercent && props.startPercent > 0 && props.startPercent < 98) {
+      el.currentTime = (props.startPercent / 100) * el.duration;
+      startTimeApplied = true;
+    }
+  }
+  emit("loadedmetadata", duration.value || el.duration || 0);
+};
+
+const onTimeUpdate = () => {
+  handleTimeUpdate();
+  const el = video.value;
+  if (el) {
+    emit("timeupdate", {
+      currentTime: el.currentTime,
+      duration: duration.value || el.duration || 0,
+    });
+  }
+};
+
+const onPointerDown = () => {
+  if (props.embedded) {
+    frame.value?.focus({ preventScroll: true });
+  }
+};
+
 useSwipe(video, {
   onSwipeEnd: (_, direction) => {
-    if (direction === "left" || direction === "right") emit("swipe", direction);
+    if (!props.embedded && (direction === "left" || direction === "right")) {
+      emit("swipe", direction);
+    }
   },
 });
 </script>
@@ -95,6 +169,7 @@ useSwipe(video, {
     ]"
     data-testid="viewer-video"
     :data-playing="String(isPlaying)"
+    @pointerdown="onPointerDown"
     @mousemove="onMouseMove"
     @mouseleave="onMouseLeave"
     @wheel="onWheel"
@@ -105,6 +180,9 @@ useSwipe(video, {
       <video
         ref="video"
         :src="playbackSrc"
+        :poster="poster"
+        :loop="loop"
+        :muted="isMuted"
         playsinline
         preload="auto"
         class="size-full touch-pan-y object-contain cursor-pointer"
@@ -126,7 +204,17 @@ useSwipe(video, {
         @progress="() => updateBuffered(true)"
         @volumechange="isMuted = !!video?.muted; volume = video?.volume ?? 1"
         @error="failed = true; isWaiting = false; emit('error')"
-      />
+      >
+        <track
+          v-for="track in tracks"
+          :key="`${track.srclang}-${track.src}`"
+          kind="subtitles"
+          :src="track.src"
+          :srclang="track.srclang"
+          :label="track.label"
+          :default="track.default"
+        />
+      </video>
 
       <ViewerVideoOverlay />
       <ViewerVideoControls />

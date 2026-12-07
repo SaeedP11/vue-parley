@@ -23,6 +23,10 @@ export interface ProvideVideoPlayerOptions {
   hasMultipleItems: () => boolean;
   autoplay?: () => boolean;
   embedded?: () => boolean;
+  seekableFallback?: () => boolean;
+  persistPreferences?: () => boolean;
+  initialMuted?: () => boolean | undefined;
+  onRateChange?: (rate: number) => void;
   frame: Ref<HTMLElement | null>;
   video: Ref<HTMLVideoElement | null>;
 }
@@ -53,6 +57,7 @@ export function provideVideoPlayer(options: ProvideVideoPlayerOptions) {
   const source = useVideoSource({
     src: options.src,
     autoplay: options.autoplay,
+    seekableFallback: options.seekableFallback,
     video: options.video,
     getCachedBlob: (url) => mediaStore.getCachedBlob(url),
     isMounted,
@@ -83,6 +88,9 @@ export function provideVideoPlayer(options: ProvideVideoPlayerOptions) {
     duration: seekState.duration,
     isPlaying,
     isEnded,
+    embedded: options.embedded,
+    persistPreferences: options.persistPreferences,
+    initialMuted: options.initialMuted,
     seek: seekState.seek,
     resolveDuration: seekState.resolveDuration,
     updateBuffered: seekState.updateBuffered,
@@ -92,6 +100,7 @@ export function provideVideoPlayer(options: ProvideVideoPlayerOptions) {
     onEndedShowControls: () => {
       overlay.showControls.value = true;
     },
+    onRateChange: options.onRateChange,
   });
 
   overlay = useVideoOverlay({
@@ -110,15 +119,24 @@ export function provideVideoPlayer(options: ProvideVideoPlayerOptions) {
     hasMultipleItems: options.hasMultipleItems,
     isFullscreen: playback.isFullscreen,
     volume: playback.volume,
+    duration: seekState.duration,
+    seek: seekState.seek,
     togglePlay: playback.togglePlay,
     skip: playback.skip,
     setVolume: playback.setVolume,
     toggleMute: playback.toggleMute,
     toggleFullscreen: playback.toggleFullscreen,
+    togglePiP: playback.togglePiP,
+    toggleCaptions: playback.toggleCaptions,
+    stepPlaybackRate: playback.stepPlaybackRate,
     resetControlsTimeout: overlay.resetControlsTimeout,
   });
 
-  useEventListener(document, "fullscreenchange", playback.syncFullscreen);
+  useEventListener(document, "fullscreenchange", () => {
+    playback.syncFullscreen();
+    seekState.invalidateSliderRect();
+  });
+  useEventListener(window, "resize", seekState.invalidateSliderRect);
 
   const displayedDuration = computed(() => {
     if (overlay.showRemainingTime.value) {

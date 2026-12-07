@@ -3,6 +3,7 @@ import { nextTick, ref, watch, type Ref } from "vue";
 export interface UseVideoSourceOptions {
   src: () => string;
   autoplay?: () => boolean;
+  seekableFallback?: () => boolean;
   video: Ref<HTMLVideoElement | null>;
   getCachedBlob: (url: string) => Promise<Blob | null | undefined>;
   isMounted: Ref<boolean>;
@@ -18,15 +19,18 @@ export interface UseVideoSourceOptions {
 
 /**
  * Manages video playback source resolution, optimistic synchronous autoplay,
- * async IndexedDB blob upgrades, and object URL cleanup.
+ * async IndexedDB blob upgrades, non-Range server blob fallback, and object URL cleanup.
  */
 export function useVideoSource(options: UseVideoSourceOptions) {
   const playbackSrc = ref(options.src());
   let objectUrl: string | null = null;
+  let probeController: AbortController | null = null;
   let sourceGeneration = 0;
   let userPaused = false;
 
   const releaseObjectUrl = () => {
+    probeController?.abort();
+    probeController = null;
     if (objectUrl) {
       URL.revokeObjectURL(objectUrl);
       objectUrl = null;
@@ -83,9 +87,47 @@ export function useVideoSource(options: UseVideoSourceOptions) {
         options.setFullyBuffered();
         await nextTick();
         if (gen === sourceGeneration && shouldResume) attemptAutoplay();
+        return;
       }
     } catch {
       if (gen !== sourceGeneration) return;
+    }
+
+    // Fallback for file servers that ignore `Range: bytes=0-` and respond with 200 (locking browser seeking).
+    if (options.seekableFallback?.() && typeof fetch === "function") {
+      const own = new AbortController();
+      probeController = own;
+      try {
+        const response = await fetch(url, { headers: { Range: "bytes=0-" }, signal: own.signal });
+        if (gen !== sourceGeneration || probeController !== own) return;
+        if (!response.ok || response.status === 206) {
+          own.abort();
+          return;
+        }
+        const blob = await response.blob();
+        if (gen !== sourceGeneration || probeController !== own) return;
+
+        const el = options.video.value;
+        const at = el?.currentTime ?? 0;
+        const wasPlaying = !!el && !el.paused && !el.ended;
+        objectUrl = URL.createObjectURL(blob);
+        playbackSrc.value = objectUrl;
+        options.setFullyBuffered();
+        await nextTick();
+        if (gen === sourceGeneration && el) {
+          el.addEventListener(
+            "loadedmetadata",
+            () => {
+              if (gen !== sourceGeneration) return;
+              if (at > 0) el.currentTime = at;
+              if (wasPlaying) el.play().catch(() => {});
+            },
+            { once: true },
+          );
+        }
+      } catch {
+        // Leave streaming source playing if probe/download fails or aborts
+      }
     }
   };
 

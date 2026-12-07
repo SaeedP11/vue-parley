@@ -1,13 +1,16 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import Slider from "primevue/slider";
 import IconButton from "~/components/general/IconButton.vue";
 import ViewerVideoSeekbar from "./ViewerVideoSeekbar.vue";
 import useLocalI18n from "~/composables/useLocalI18n";
 import { useVideoPlayerContext } from "~/composables/chat/useVideoPlayer";
+import { PLAYBACK_RATE_OPTIONS } from "~/composables/chat/useVideoPlayback";
 import { formatDuration } from "~/utils/media";
 import { mediaViewer } from "@i18n/locales";
 
 const { t } = useLocalI18n(mediaViewer);
+const showSpeedMenu = ref(false);
 const {
   showControls,
   isPlaying,
@@ -15,6 +18,8 @@ const {
   volume,
   isFullscreen,
   supportsPiP,
+  hasCaptions,
+  captionsEnabled,
   playbackRate,
   current,
   displayedDuration,
@@ -22,13 +27,26 @@ const {
   showVolumeSlider,
   togglePlay,
   skip,
-  cycleSpeed,
+  setPlaybackRate,
   toggleMute,
   setVolume,
   onVolumeFocusOut,
+  toggleCaptions,
   togglePiP,
   toggleFullscreen,
 } = useVideoPlayerContext();
+
+const onSpeedSelect = (rate: number) => {
+  setPlaybackRate(rate);
+  showSpeedMenu.value = false;
+};
+
+const onSpeedFocusOut = (e: FocusEvent) => {
+  const container = e.currentTarget as HTMLElement | null;
+  if (!container?.contains(e.relatedTarget as Node | null)) {
+    showSpeedMenu.value = false;
+  }
+};
 </script>
 
 <template>
@@ -90,16 +108,50 @@ const {
 
       <!-- Right Controls: Speed, Volume, PiP, Fullscreen -->
       <div class="flex items-center gap-x-0.5 sm:gap-x-1.5">
-        <!-- Playback Speed Badge -->
-        <button
-          type="button"
-          class="flex h-9 min-w-10 items-center justify-center rounded-lg px-2 text-label-sm font-semibold tabular-nums text-white/85 transition hover:bg-white/15 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-white"
-          :title="t('actions.speed')"
-          :aria-label="`${t('actions.speed')}: ${playbackRate}x`"
-          @click="cycleSpeed"
-        >
-          {{ playbackRate }}x
-        </button>
+        <!-- Captions Toggle -->
+        <IconButton
+          v-if="hasCaptions"
+          icon="PhClosedCaptioning"
+          :weight="captionsEnabled ? 'fill' : 'regular'"
+          :label="t('actions.captions')"
+          :title="`${t('actions.captions')} (C)`"
+          :aria-pressed="captionsEnabled"
+          class="size-9! sm:size-10! hover:bg-white/15! focus-visible:outline-2! focus-visible:outline-white!"
+          :class="captionsEnabled ? 'text-white!' : 'text-white/70! hover:text-white!'"
+          @click="toggleCaptions"
+        />
+
+        <!-- Playback Speed Menu -->
+        <div class="relative" @focusout="onSpeedFocusOut">
+          <button
+            type="button"
+            class="flex h-9 min-w-10 items-center justify-center rounded-lg px-2 text-label-sm font-semibold tabular-nums text-white/85 transition hover:bg-white/15 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-white"
+            :title="t('actions.speed')"
+            :aria-label="`${t('actions.speed')}: ${playbackRate}x`"
+            :aria-expanded="showSpeedMenu"
+            @click="showSpeedMenu = !showSpeedMenu"
+          >
+            {{ playbackRate }}x
+          </button>
+          <div
+            v-if="showSpeedMenu"
+            class="absolute bottom-full end-0 mb-2 flex min-w-20 flex-col rounded-xl bg-black/90 p-1 text-white shadow-2xl ring-1 ring-white/15 backdrop-blur-md"
+            role="menu"
+          >
+            <button
+              v-for="rate in PLAYBACK_RATE_OPTIONS"
+              :key="rate"
+              type="button"
+              role="menuitemradio"
+              :aria-checked="playbackRate === rate"
+              class="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium tabular-nums transition cursor-pointer hover:bg-white/15"
+              :class="playbackRate === rate ? 'bg-white/20 text-white font-semibold' : 'text-white/80'"
+              @click="onSpeedSelect(rate)"
+            >
+              <span>{{ rate }}x</span>
+            </button>
+          </div>
+        </div>
 
         <!-- Volume Control with Hover & Focus Slider -->
         <div

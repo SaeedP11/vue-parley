@@ -28,9 +28,9 @@ const {
   <div
     :ref="(el) => { sliderContainer = el as HTMLElement | null; }"
     class="group/slider relative flex min-h-9 w-full items-center py-3 cursor-pointer"
-    @mouseenter="onSliderMouseEnter"
-    @mousemove="onSliderMouseMove"
-    @mouseleave="onSliderMouseLeave"
+    @pointerenter="onSliderMouseEnter"
+    @pointermove="onSliderMouseMove"
+    @pointerleave="onSliderMouseLeave"
   >
     <!-- Hover / Scrubbing Timestamp Tooltip -->
     <div
@@ -74,10 +74,10 @@ const {
         root: {
           class: `bg-transparent! transition-[height] duration-150 group-hover/slider:h-1.5! ${scrubbing ? 'h-1.5!' : 'h-1!'}`,
         },
-        range: { class: 'bg-white! h-full!' },
+        range: { class: 'bg-white! h-full! rounded-full!' },
         handle: {
           class:
-            'bg-white! before:bg-white! size-3.5! shadow-md transition-transform group-hover/slider:scale-125 focus-visible:outline-2 focus-visible:outline-white',
+            'opacity-0! bg-transparent! before:bg-transparent! shadow-none! focus-visible:opacity-100! focus-visible:bg-white! focus-visible:outline-2 focus-visible:outline-white',
         },
       }"
       :dt="{ track: { background: 'transparent' } }"

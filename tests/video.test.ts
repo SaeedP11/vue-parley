@@ -247,6 +247,56 @@ describe("useVideoPlayback", () => {
     assert.equal(isMuted.value, false);
     assert.equal(el.muted, false);
   });
+
+  it("ignores wheel volume adjustment in embedded mode unless fullscreen", () => {
+    const el = { volume: 1, muted: false } as unknown as HTMLVideoElement;
+    let prevented = false;
+    const { volume, isFullscreen, onWheel } = useVideoPlayback({
+      video: ref(el),
+      frame: ref(null),
+      duration: ref(60),
+      isPlaying: ref(false),
+      isEnded: ref(false),
+      embedded: () => true,
+      seek: () => {},
+      resolveDuration: () => {},
+      updateBuffered: () => {},
+      setUserPaused: () => {},
+    });
+
+    onWheel({ deltaY: 100, preventDefault: () => { prevented = true; } } as unknown as WheelEvent);
+    assert.equal(prevented, false);
+    assert.equal(volume.value, 1);
+
+    isFullscreen.value = true;
+    onWheel({ deltaY: 100, preventDefault: () => { prevented = true; } } as unknown as WheelEvent);
+    assert.equal(prevented, true);
+    assert.equal(volume.value, 0.95);
+  });
+
+  it("steps playback rate through PLAYBACK_RATE_OPTIONS", () => {
+    const el = { playbackRate: 1, volume: 1, muted: false } as unknown as HTMLVideoElement;
+    const { playbackRate, stepPlaybackRate, setPlaybackRate } = useVideoPlayback({
+      video: ref(el),
+      frame: ref(null),
+      duration: ref(60),
+      isPlaying: ref(false),
+      isEnded: ref(false),
+      seek: () => {},
+      resolveDuration: () => {},
+      updateBuffered: () => {},
+      setUserPaused: () => {},
+    });
+
+    assert.equal(playbackRate.value, 1);
+    stepPlaybackRate(1);
+    assert.equal(playbackRate.value, 1.25);
+    stepPlaybackRate(-1);
+    assert.equal(playbackRate.value, 1);
+    setPlaybackRate(0.75);
+    assert.equal(playbackRate.value, 0.75);
+    assert.equal(el.playbackRate, 0.75);
+  });
 });
 
 describe("useVideoOverlay", () => {

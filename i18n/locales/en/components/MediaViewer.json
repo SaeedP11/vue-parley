@@ -22,7 +22,8 @@
     "volume": "Volume",
     "replay": "Replay",
     "retry": "Retry",
-    "remainingTime": "Toggle remaining time"
+    "remainingTime": "Toggle remaining time",
+    "captions": "Captions"
   },
   "cantPlay": "This video can't be played here. Download it to watch.",
   "sentOn": "{day}, {time}",

@@ -175,22 +175,27 @@ export function useVideoSeek(options: UseVideoSeekOptions) {
     );
   };
 
+  const invalidateSliderRect = () => {
+    cachedSliderRect = null;
+  };
+
   const onSliderMouseEnter = () => {
     if (options.sliderContainer.value) {
       cachedSliderRect = options.sliderContainer.value.getBoundingClientRect();
     }
   };
 
-  const onSliderMouseMove = (e: MouseEvent) => {
+  const onSliderMouseMove = (e: MouseEvent | PointerEvent) => {
     if (!options.sliderContainer.value || !duration.value || duration.value <= 0) {
       hoverTime.value = null;
       hoverPercent.value = null;
       return;
     }
-    if (!cachedSliderRect) {
+    if (!cachedSliderRect || cachedSliderRect.width <= 0) {
       cachedSliderRect = options.sliderContainer.value.getBoundingClientRect();
     }
     const rect = cachedSliderRect;
+    if (rect.width <= 0) return;
     const offsetX = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
     const percent = (offsetX / rect.width) * 100;
     hoverPercent.value = percent;
@@ -205,6 +210,7 @@ export function useVideoSeek(options: UseVideoSeekOptions) {
 
   const resetSeekState = () => {
     isResolvingDuration = false;
+    cachedSliderRect = null;
     current.value = 0;
     duration.value = 0;
     hoverTime.value = null;
@@ -226,6 +232,7 @@ export function useVideoSeek(options: UseVideoSeekOptions) {
     onTimeUpdate,
     updateBuffered,
     resolveDuration,
+    invalidateSliderRect,
     onSliderMouseEnter,
     onSliderMouseMove,
     onSliderMouseLeave,
