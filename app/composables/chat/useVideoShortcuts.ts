@@ -2,6 +2,7 @@ import { useEventListener } from "@vueuse/core";
 import type { Ref } from "vue";
 
 export interface UseVideoShortcutsOptions {
+  target?: Ref<HTMLElement | null>;
   hasMultipleItems: () => boolean;
   isFullscreen: Ref<boolean>;
   volume: Ref<number>;
@@ -18,7 +19,7 @@ export interface UseVideoShortcutsOptions {
  * while ignoring interactive form fields and PrimeVue Slider handles.
  */
 export function useVideoShortcuts(options: UseVideoShortcutsOptions) {
-  useEventListener(window, "keydown", (event: KeyboardEvent) => {
+  useEventListener(options.target ?? window, "keydown", (event: KeyboardEvent) => {
     if (event.defaultPrevented) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest("input, textarea, [contenteditable='true'], [role='slider']")) {

@@ -20,16 +20,24 @@ const props = withDefaults(
     src: string;
     hasMultipleItems?: boolean;
     showThumbnails?: boolean;
+    autoplay?: boolean;
+    embedded?: boolean;
   }>(),
   {
     hasMultipleItems: false,
     showThumbnails: false,
+    autoplay: true,
+    embedded: false,
   },
 );
 
 const emit = defineEmits<{
   swipe: [direction: "left" | "right"];
   download: [];
+  play: [];
+  pause: [];
+  ended: [];
+  error: [];
 }>();
 
 const frame = useTemplateRef<HTMLElement>("frame");
@@ -57,6 +65,8 @@ const {
 } = provideVideoPlayer({
   src: () => props.src,
   hasMultipleItems: () => props.hasMultipleItems,
+  autoplay: () => props.autoplay,
+  embedded: () => props.embedded,
   frame,
   video,
 });
@@ -71,9 +81,15 @@ useSwipe(video, {
 <template>
   <div
     ref="frame"
-    class="relative flex size-full max-w-dvw flex-col items-center justify-center overflow-hidden select-none md:max-w-[calc(100dvw-9rem)]"
+    :tabindex="embedded ? 0 : undefined"
+    class="relative flex size-full flex-col items-center justify-center overflow-hidden select-none"
     :class="[
-      showThumbnails ? 'max-h-[calc(100dvh-10rem)]' : 'max-h-[calc(100dvh-4.5rem)]',
+      embedded
+        ? 'bg-black outline-none'
+        : [
+            'max-w-dvw md:max-w-[calc(100dvw-9rem)]',
+            showThumbnails ? 'max-h-[calc(100dvh-10rem)]' : 'max-h-[calc(100dvh-4.5rem)]',
+          ],
       isFullscreen && 'max-h-none! max-w-none! bg-black',
       !showControls && isPlaying && 'cursor-none',
     ]"
@@ -93,10 +109,10 @@ useSwipe(video, {
         preload="auto"
         class="size-full touch-pan-y object-contain cursor-pointer"
         @click="onVideoClick"
-        @play="isPlaying = true; isEnded = false"
+        @play="isPlaying = true; isEnded = false; emit('play')"
         @playing="isWaiting = false; isSeeking = false; isPlaying = true; isEnded = false"
-        @pause="isPlaying = false; isWaiting = false"
-        @ended="onEnded"
+        @pause="isPlaying = false; isWaiting = false; emit('pause')"
+        @ended="onEnded(); emit('ended')"
         @loadstart="isWaiting = isPlaying"
         @loadeddata="isWaiting = false"
         @canplay="isWaiting = false; isSeeking = false"
@@ -109,7 +125,7 @@ useSwipe(video, {
         @timeupdate="onTimeUpdate"
         @progress="() => updateBuffered(true)"
         @volumechange="isMuted = !!video?.muted; volume = video?.volume ?? 1"
-        @error="failed = true; isWaiting = false"
+        @error="failed = true; isWaiting = false; emit('error')"
       />
 
       <ViewerVideoOverlay />

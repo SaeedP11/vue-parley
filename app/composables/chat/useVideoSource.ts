@@ -2,6 +2,7 @@ import { nextTick, ref, watch, type Ref } from "vue";
 
 export interface UseVideoSourceOptions {
   src: () => string;
+  autoplay?: () => boolean;
   video: Ref<HTMLVideoElement | null>;
   getCachedBlob: (url: string) => Promise<Blob | null | undefined>;
   isMounted: Ref<boolean>;
@@ -36,8 +37,9 @@ export function useVideoSource(options: UseVideoSourceOptions) {
     userPaused = paused;
   };
 
-  const attemptAutoplay = () => {
+  const attemptAutoplay = (force = false) => {
     if (!options.isMounted.value || !playbackSrc.value) return;
+    if (!force && options.autoplay && !options.autoplay()) return;
     options.video.value?.play().catch(() => {
       options.isWaiting.value = false;
     });
@@ -91,7 +93,7 @@ export function useVideoSource(options: UseVideoSourceOptions) {
     await setupSource(options.src());
     await nextTick();
     options.video.value?.load();
-    attemptAutoplay();
+    attemptAutoplay(true);
   };
 
   const cleanup = () => {

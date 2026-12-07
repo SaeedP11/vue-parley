@@ -29,6 +29,7 @@ export type { WhiteboardExposed } from "./components/whiteboard/Whiteboard.vue";
 export { default as WhiteboardDialog } from "./components/whiteboard/WhiteboardDialog.vue";
 export { default as WhiteboardRgbPicker } from "./components/whiteboard/WhiteboardRgbPicker.vue";
 export { default as CallPaintBoard } from "./components/call/paint-board/CallPaintBoard.vue";
+export { default as VideoPlayer } from "./components/chat/chat-bubbles/viewer/ViewerVideo.vue";
 export type * from "./components/whiteboard/types";
 
 export * from "./types";

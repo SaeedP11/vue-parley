@@ -21,6 +21,8 @@ import { useVideoSource } from "~/composables/chat/useVideoSource";
 export interface ProvideVideoPlayerOptions {
   src: () => string;
   hasMultipleItems: () => boolean;
+  autoplay?: () => boolean;
+  embedded?: () => boolean;
   frame: Ref<HTMLElement | null>;
   video: Ref<HTMLVideoElement | null>;
 }
@@ -50,6 +52,7 @@ export function provideVideoPlayer(options: ProvideVideoPlayerOptions) {
 
   const source = useVideoSource({
     src: options.src,
+    autoplay: options.autoplay,
     video: options.video,
     getCachedBlob: (url) => mediaStore.getCachedBlob(url),
     isMounted,
@@ -103,6 +106,7 @@ export function provideVideoPlayer(options: ProvideVideoPlayerOptions) {
   });
 
   useVideoShortcuts({
+    target: options.embedded?.() ? options.frame : undefined,
     hasMultipleItems: options.hasMultipleItems,
     isFullscreen: playback.isFullscreen,
     volume: playback.volume,
