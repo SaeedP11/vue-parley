@@ -40,7 +40,7 @@ const {
     <!-- Hover / Scrubbing Timestamp Tooltip -->
     <div
       v-if="tooltipTime !== null && duration > 0"
-      class="pointer-events-none absolute -top-7 -translate-x-1/2 rounded-md bg-black/85 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-md ring-1 ring-white/15 shadow-md tabular-nums"
+      class="pointer-events-none absolute bottom-full z-20 -translate-x-1/2 whitespace-nowrap rounded-md bg-black/85 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-md ring-1 ring-white/15 shadow-md tabular-nums"
       :style="{ left: `${clampedTooltipPercent}%` }"
     >
       {{ formatDuration(tooltipTime) }}

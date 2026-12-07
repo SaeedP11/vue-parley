@@ -156,7 +156,7 @@ useSwipe(video, {
   <div
     ref="frame"
     :tabindex="embedded ? 0 : undefined"
-    class="relative flex size-full flex-col items-center justify-center overflow-hidden select-none"
+    class="vue-chat relative flex size-full flex-col items-center justify-center overflow-hidden select-none"
     :class="[
       embedded
         ? 'bg-black outline-none'
