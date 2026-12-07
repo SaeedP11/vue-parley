@@ -76,8 +76,8 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   // If in fullscreen video, let the video player handle arrow keys
   if (document.fullscreenElement) return;
 
-  if (event.key === "ArrowLeft" && !event.shiftKey) goToward("right");
-  else if (event.key === "ArrowRight" && !event.shiftKey) goToward("left");
+  if (event.key === "ArrowLeft" && !event.shiftKey && hasMany.value) goToward("right");
+  else if (event.key === "ArrowRight" && !event.shiftKey && hasMany.value) goToward("left");
   else if (event.key === "+" || event.key === "=") imageStage.value?.zoomStep(1);
   else if (event.key === "-") imageStage.value?.zoomStep(-1);
   else return;
@@ -254,7 +254,9 @@ const pt = computed(() => ({
           :key="item.url"
           :src="item.url"
           :has-multiple-items="hasMany"
+          :show-thumbnails="showThumbnails"
           @swipe="goToward"
+          @download="download"
         />
       </div>
     </template>

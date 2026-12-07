@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import ProgressSpinner from "primevue/progressspinner";
 import { useMessagesStore } from "~/stores/messageStores";
 import { useMediaStore } from "~/stores/mediaStore";
 import { formatBytes } from "~/utils/format";
 import useLocalI18n from "~/composables/useLocalI18n";
-import { chatBubble } from "@i18n/locales";
+import { chatBubble, mediaViewer } from "@i18n/locales";
 
 const props = withDefaults(
   defineProps<{
@@ -35,9 +36,9 @@ const props = withDefaults(
 const messagesStore = useMessagesStore();
 const mediaStore = useMediaStore();
 const { t } = useLocalI18n(chatBubble);
+const { t: tv } = useLocalI18n(mediaViewer);
 const videoRef = ref<HTMLVideoElement | null>(null);
 const isPlaying = ref(false);
-const isMuted = ref(false);
 const isLoaded = ref(false);
 const isBuffering = ref(false);
 const progress = ref(0);
@@ -278,9 +279,20 @@ onBeforeUnmount(() => {
     </svg>
 
     <div
-      class="relative w-54.5 h-54.5 shrink-0 rounded-full overflow-hidden bg-[#1C1E22] z-10"
+      class="relative w-54.5 h-54.5 shrink-0 rounded-full overflow-hidden bg-[#1C1E22] z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chat-primary"
       :class="[isUploading ? 'cursor-default' : 'cursor-pointer']"
+      :role="mode === 'playback' && !isUploading ? 'button' : undefined"
+      :tabindex="mode === 'playback' && !isUploading ? 0 : undefined"
+      :aria-label="
+        mode === 'playback' && !isUploading
+          ? isPlaying
+            ? tv('actions.pause')
+            : tv('actions.play')
+          : undefined
+      "
       @click="togglePlay"
+      @keydown.enter.prevent="mode === 'playback' && !isUploading && togglePlay()"
+      @keydown.space.prevent="mode === 'playback' && !isUploading && togglePlay()"
     >
       <video
         ref="videoRef"
@@ -288,7 +300,7 @@ onBeforeUnmount(() => {
         :poster="thumbnail"
         playsinline
         loop
-        :muted="mode === 'recording' || isMuted"
+        :muted="mode === 'recording'"
         class="w-full h-full object-cover transition-opacity duration-300"
         :class="[
           isLoaded || mode === 'recording' ? 'opacity-100' : 'opacity-0',
@@ -318,22 +330,27 @@ onBeforeUnmount(() => {
         v-if="mode === 'playback' && !isUploading && (isBuffering || !isLoaded)"
         class="absolute inset-0 flex items-center justify-center bg-black/40 z-20 pointer-events-none"
       >
-        <div class="size-7 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+        <ProgressSpinner stroke-width="3" class="size-8! [&_circle]:stroke-white!" />
       </div>
 
       <div
         v-if="mode === 'playback' && !isUploading && !isBuffering && isLoaded"
         class="absolute inset-0 flex items-center justify-center transition-all duration-300"
         :class="[
-          isPlaying ? 'bg-transparent opacity-0' : '  bg-black/30 opacity-100',
+          isPlaying ? 'bg-transparent opacity-0' : 'bg-black/30 opacity-100',
         ]"
       >
-        <BIcon
-          :icon="isPlaying ? 'PhPause' : 'PhPlay'"
-          weight="light"
-          class="w-5 h-5 text-white transition-transform duration-300"
-          :class="[isPlaying ? 'scale-75' : 'scale-100 ml-1']"
-        />
+        <div
+          class="flex size-12 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm ring-1 ring-white/20 shadow-lg transition-transform duration-300"
+          :class="[isPlaying ? 'scale-75' : 'scale-100']"
+        >
+          <BIcon
+            :icon="isPlaying ? 'PhPause' : 'PhPlay'"
+            weight="fill"
+            class="size-5 text-white"
+            :class="[isPlaying ? '' : 'translate-x-0.5']"
+          />
+        </div>
       </div>
 
       <div

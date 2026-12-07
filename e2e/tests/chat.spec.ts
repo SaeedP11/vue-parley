@@ -595,6 +595,28 @@ test.describe("images", () => {
     await expect(page.getByRole("slider", { name: "Seek" })).toBeVisible();
   });
 
+  test("video keyboard shortcuts, mute toggle, and speed cycling work", async ({ page }) => {
+    await openConversation(page, "c2");
+    await page.getByTestId("bubble-media-item").nth(1).click();
+
+    const video = page.getByTestId("viewer-video");
+    await expect(video).toHaveAttribute("data-playing", "true");
+
+    await page.keyboard.press("k");
+    await expect(video).toHaveAttribute("data-playing", "false");
+    await page.keyboard.press("k");
+    await expect(video).toHaveAttribute("data-playing", "true");
+
+    await expect(page.getByRole("button", { name: "Mute", exact: true })).toBeVisible();
+    await page.keyboard.press("m");
+    await expect(page.getByRole("button", { name: "Unmute", exact: true })).toBeVisible();
+
+    const speedBtn = page.getByRole("button", { name: "Playback speed" });
+    await expect(speedBtn).toHaveText("1x");
+    await speedBtn.click();
+    await expect(speedBtn).toHaveText("1.25x");
+  });
+
   test("a photo zooms on double click and resets", async ({ page }) => {
     await openConversation(page, "c2");
     await page.getByTestId("bubble-media-item").first().click();

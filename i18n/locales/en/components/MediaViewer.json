@@ -21,6 +21,7 @@
     "pip": "Picture in Picture",
     "volume": "Volume",
     "replay": "Replay",
+    "retry": "Retry",
     "remainingTime": "Toggle remaining time"
   },
   "cantPlay": "This video can't be played here. Download it to watch.",

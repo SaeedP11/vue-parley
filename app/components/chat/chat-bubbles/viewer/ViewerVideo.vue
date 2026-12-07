@@ -10,16 +10,17 @@
  * - Picture-in-Picture (PiP) support
  * - Time remaining / elapsed toggle
  * - Comprehensive keyboard shortcuts (Space, J/K/L, Arrows, M, F)
- * - Transparent background blob streaming fallback for non-Range servers
  */
 import {
   computed,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
   useTemplateRef,
   watch,
 } from "vue";
+import Button from "primevue/button";
 import Slider from "primevue/slider";
 import ProgressSpinner from "primevue/progressspinner";
 import { useEventListener, useSwipe } from "@vueuse/core";
@@ -34,13 +35,18 @@ const props = withDefaults(
   defineProps<{
     src: string;
     hasMultipleItems?: boolean;
+    showThumbnails?: boolean;
   }>(),
   {
     hasMultipleItems: false,
+    showThumbnails: false,
   },
 );
 
-const emit = defineEmits<{ swipe: [direction: "left" | "right"] }>();
+const emit = defineEmits<{
+  swipe: [direction: "left" | "right"];
+  download: [];
+}>();
 
 const { t } = useLocalI18n(mediaViewer);
 const mediaStore = useMediaStore();
@@ -50,13 +56,10 @@ const video = useTemplateRef<HTMLVideoElement>("video");
 const sliderContainer = useTemplateRef<HTMLElement>("sliderContainer");
 
 const playbackSrc = ref(props.src);
-const isSeekable = ref(false);
-const pendingSeek = ref<number | null>(null);
-const isSeeking = ref(false);
-const isDownloadingBlob = ref(false);
-const downloadProgress = ref<number | null>(null);
 let objectUrl: string | null = null;
-let abortController: AbortController | null = null;
+let sourceGeneration = 0;
+let isMounted = false;
+let userPaused = false;
 
 interface BufferedRange {
   startPct: number;
@@ -64,6 +67,7 @@ interface BufferedRange {
 }
 const bufferedRanges = ref<BufferedRange[]>([]);
 
+const isSeeking = ref(false);
 const isPlaying = ref(false);
 const isEnded = ref(false);
 const isMuted = ref(false);
@@ -94,19 +98,9 @@ const isTimeBuffered = (time: number): boolean => {
 const showLoading = computed(() => {
   if (failed.value || isEnded.value) return false;
   if (scrubbing.value) return false;
-  // If video is paused and not actively seeking/downloading, do not show loading
-  if (!isPlaying.value && !isSeeking.value && pendingSeek.value === null) return false;
-  return isWaiting.value || isSeeking.value || pendingSeek.value !== null;
-});
-
-const loadingLabel = computed(() => {
-  if (downloadProgress.value !== null && (pendingSeek.value !== null || isDownloadingBlob.value)) {
-    return t("downloading", { progress: downloadProgress.value });
-  }
-  if (pendingSeek.value !== null) {
-    return t("loading");
-  }
-  return null;
+  // Only show spinner when actually buffering/waiting, not on instantaneous buffered seeks
+  if (!isPlaying.value && !isWaiting.value) return false;
+  return isWaiting.value;
 });
 
 // Controls visibility & auto-hiding
@@ -152,8 +146,8 @@ watch(scrubbing, (isScrubbing) => {
   }
 });
 
-// Center feedback ripples
-type FeedbackType = "play" | "pause" | "skip-forward" | "skip-back";
+// Center feedback ripples (seek only — play/pause already animate the center play button)
+type FeedbackType = "skip-forward" | "skip-back";
 const feedbackState = ref<{ type: FeedbackType; id: number } | null>(null);
 let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -210,6 +204,22 @@ const onSliderMouseLeave = () => {
   hoverTime.value = null;
   hoverPercent.value = null;
 };
+
+const tooltipTime = computed(() => {
+  if (hoverTime.value !== null) return hoverTime.value;
+  if (scrubbing.value) return current.value;
+  return null;
+});
+
+const clampedTooltipPercent = computed(() => {
+  const raw =
+    hoverPercent.value !== null
+      ? hoverPercent.value
+      : duration.value > 0
+        ? (current.value / duration.value) * 100
+        : 0;
+  return Math.max(5, Math.min(95, raw));
+});
 
 // Buffered range calculation with throttling
 let lastBufferedUpdate = 0;
@@ -296,10 +306,22 @@ const onWheel = (e: WheelEvent) => {
   resetControlsTimeout();
 };
 
+const onVolumeFocusOut = (e: FocusEvent) => {
+  const container = e.currentTarget as HTMLElement | null;
+  if (!container?.contains(e.relatedTarget as Node | null)) {
+    showVolumeSlider.value = false;
+  }
+};
+
+const retryPlayback = async () => {
+  await setupSource(props.src);
+  await nextTick();
+  video.value?.load();
+  attemptAutoplay();
+};
+
 // Source setup and playback initialization
 const releaseObjectUrl = () => {
-  abortController?.abort();
-  abortController = null;
   if (objectUrl) {
     URL.revokeObjectURL(objectUrl);
     objectUrl = null;
@@ -308,51 +330,65 @@ const releaseObjectUrl = () => {
 
 let isResolvingDuration = false;
 
+const attemptAutoplay = () => {
+  if (!isMounted || !playbackSrc.value) return;
+  video.value?.play().catch(() => {
+    isWaiting.value = false;
+  });
+};
+
 const setupSource = async (url: string) => {
+  const gen = ++sourceGeneration;
   releaseObjectUrl();
   isResolvingDuration = false;
-  pendingSeek.value = null;
+  userPaused = false;
+  isPlaying.value = false;
   isEnded.value = false;
-  isDownloadingBlob.value = false;
-  downloadProgress.value = null;
   isSeeking.value = false;
   isWaiting.value = false;
+  failed.value = false;
+  current.value = 0;
+  duration.value = 0;
+  hoverTime.value = null;
+  hoverPercent.value = null;
 
   if (!url) {
     playbackSrc.value = "";
-    isSeekable.value = true;
     bufferedRanges.value = [];
     bufferedPercent.value = 0;
     return;
   }
 
+  // Set src synchronously so onMounted can call play() within the user gesture
+  playbackSrc.value = url;
+
   // Local blobs are seekable in memory immediately.
   if (url.startsWith("blob:") || url.startsWith("data:")) {
-    playbackSrc.value = url;
-    isSeekable.value = true;
     bufferedRanges.value = [{ startPct: 0, widthPct: 100 }];
     bufferedPercent.value = 100;
+    await nextTick();
+    if (gen === sourceGeneration) attemptAutoplay();
     return;
   }
 
   // Check if already present in media cache.
   try {
     const cached = await mediaStore.getCachedBlob(url);
+    if (gen !== sourceGeneration) return;
     if (cached) {
+      const shouldResume = isPlaying.value || (!userPaused && !isEnded.value);
       objectUrl = URL.createObjectURL(cached);
       playbackSrc.value = objectUrl;
-      isSeekable.value = true;
       bufferedRanges.value = [{ startPct: 0, widthPct: 100 }];
       bufferedPercent.value = 100;
+      await nextTick();
+      if (gen === sourceGeneration && shouldResume) attemptAutoplay();
       return;
     }
   } catch {
+    if (gen !== sourceGeneration) return;
     // Best-effort cache check
   }
-
-  // Direct native playback - browser handles streaming & ranges natively
-  playbackSrc.value = url;
-  isSeekable.value = true;
 };
 
 watch(() => props.src, setupSource, { immediate: true });
@@ -364,15 +400,14 @@ const togglePlay = () => {
     el.currentTime = 0;
     isEnded.value = false;
     el.play().catch(() => {});
-    showFeedback("play");
     return;
   }
   if (el.paused || el.ended) {
+    userPaused = false;
     el.play().catch(() => {});
-    showFeedback("play");
   } else {
+    userPaused = true;
     el.pause();
-    showFeedback("pause");
   }
 };
 
@@ -382,7 +417,6 @@ const replay = () => {
   el.currentTime = 0;
   isEnded.value = false;
   el.play().catch(() => {});
-  showFeedback("play");
   resetControlsTimeout();
 };
 
@@ -469,10 +503,8 @@ const onTimeUpdate = () => {
   if (isWaiting.value) {
     isWaiting.value = false;
   }
-  if (!scrubbing.value && video.value) {
-    if (pendingSeek.value === null) {
-      current.value = video.value.currentTime;
-    }
+  if (!scrubbing.value && !isSeeking.value && video.value) {
+    current.value = video.value.currentTime;
     if ((!duration.value || !Number.isFinite(duration.value)) && video.value.currentTime > 0) {
       duration.value = Math.max(duration.value || 0, video.value.currentTime);
     }
@@ -488,7 +520,7 @@ const resolveWebMDuration = () => {
     duration.value = d;
     return;
   }
-  if ((d === Infinity || !Number.isFinite(d)) && isSeekable.value && (!duration.value || duration.value <= 0)) {
+  if ((d === Infinity || !Number.isFinite(d)) && (!duration.value || duration.value <= 0)) {
     isResolvingDuration = true;
     const initialTime = el.currentTime;
     const wasPaused = el.paused;
@@ -574,7 +606,7 @@ useEventListener(document, "fullscreenchange", () => {
 useEventListener(window, "keydown", (event: KeyboardEvent) => {
   if (event.defaultPrevented) return;
   const target = event.target as HTMLElement | null;
-  if (target?.closest("input, textarea, [contenteditable='true']")) return;
+  if (target?.closest("input, textarea, [contenteditable='true'], [role='slider']")) return;
 
   const isFullscreenMode = isFullscreen.value;
   const canSeekWithArrows = !props.hasMultipleItems || isFullscreenMode;
@@ -647,16 +679,17 @@ const displayedDuration = computed(() => {
 });
 
 onMounted(() => {
+  isMounted = true;
   supportsPiP.value =
     typeof document !== "undefined" &&
     "pictureInPictureEnabled" in document &&
     !!document.pictureInPictureEnabled;
-  video.value?.play().catch(() => {
-    isWaiting.value = false;
-  });
+  attemptAutoplay();
 });
 
 onBeforeUnmount(() => {
+  isMounted = false;
+  sourceGeneration++;
   if (clickTimer) clearTimeout(clickTimer);
   if (feedbackTimer) clearTimeout(feedbackTimer);
   if (hideControlsTimer) clearTimeout(hideControlsTimer);
@@ -668,8 +701,9 @@ onBeforeUnmount(() => {
 <template>
   <div
     ref="frame"
-    class="relative flex size-full max-h-[calc(100dvh-10rem)] max-w-dvw flex-col items-center justify-center overflow-hidden select-none md:max-w-[calc(100dvw-9rem)]"
+    class="relative flex size-full max-w-dvw flex-col items-center justify-center overflow-hidden select-none md:max-w-[calc(100dvw-9rem)]"
     :class="[
+      showThumbnails ? 'max-h-[calc(100dvh-10rem)]' : 'max-h-[calc(100dvh-4.5rem)]',
       isFullscreen && 'max-h-none! max-w-none! bg-black',
       !showControls && isPlaying && 'cursor-none',
     ]"
@@ -681,10 +715,35 @@ onBeforeUnmount(() => {
   >
     <div
       v-if="failed"
-      class="flex max-w-80 flex-col items-center gap-y-3 px-6 text-center text-white/80"
+      class="flex max-w-88 flex-col items-center gap-y-4 rounded-2xl bg-white/5 p-6 text-center text-white/90 backdrop-blur-md ring-1 ring-white/15 shadow-2xl"
     >
-      <BIcon icon="PhWarningCircle" class="size-10" />
-      <p class="text-body-md">{{ t("cantPlay") }}</p>
+      <div class="flex size-12 items-center justify-center rounded-full bg-white/10 text-white">
+        <BIcon icon="PhWarningCircle" class="size-7" />
+      </div>
+      <p class="text-body-md text-white/85">{{ t("cantPlay") }}</p>
+      <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+        <Button
+          size="small"
+          severity="secondary"
+          rounded
+          class="bg-white/15! border-white/20! text-white! hover:bg-white/25!"
+          @click="retryPlayback"
+        >
+          <BIcon icon="PhArrowsClockwise" class="size-4 me-1.5" />
+          <span>{{ t("actions.retry") }}</span>
+        </Button>
+        <Button
+          size="small"
+          severity="secondary"
+          variant="text"
+          rounded
+          class="text-white/85! hover:bg-white/15! hover:text-white!"
+          @click="emit('download')"
+        >
+          <BIcon icon="PhDownloadSimple" class="size-4 me-1.5" />
+          <span>{{ t("actions.download") }}</span>
+        </Button>
+      </div>
     </div>
 
     <template v-else>
@@ -714,31 +773,25 @@ onBeforeUnmount(() => {
         @error="failed = true; isWaiting = false"
       />
 
-      <!-- Buffering & Chunk Loading Overlay -->
+      <!-- Buffering & Loading Overlay -->
       <Transition name="loading-fade">
         <div
           v-if="showLoading"
-          class="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2 z-30 flex flex-col items-center justify-center gap-y-2 rounded-2xl bg-black/75 p-4 text-white shadow-2xl transition-all duration-200"
+          class="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2 z-30 flex flex-col items-center justify-center gap-y-2 rounded-2xl bg-black/55 p-4 text-white backdrop-blur-md ring-1 ring-white/15 shadow-2xl transition-all duration-200"
         >
           <ProgressSpinner
             stroke-width="3"
             class="size-10! [&_circle]:stroke-white!"
           />
-          <span
-            v-if="loadingLabel"
-            class="text-label-sm font-semibold tracking-wider text-white/90 tabular-nums animate-pulse"
-          >
-            {{ loadingLabel }}
-          </span>
         </div>
       </Transition>
 
       <!-- Center Play Button Overlay when Paused -->
       <Transition name="feedback-fade">
         <button
-          v-if="!isPlaying && !showLoading && !isEnded"
+          v-if="!isPlaying && !showLoading && !isEnded && !feedbackState"
           type="button"
-          class="absolute top-1/2 left-1/2 -translate-1/2 z-30 flex size-16 items-center justify-center rounded-full bg-black/70 text-white shadow-2xl transition-all duration-200 hover:scale-110 hover:bg-black/90 cursor-pointer focus-visible:outline-2 focus-visible:outline-white"
+          class="absolute top-1/2 left-1/2 -translate-1/2 z-30 flex size-16 sm:size-18 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md ring-1 ring-white/20 shadow-2xl transition-all duration-200 hover:scale-105 hover:bg-black/75 active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           :aria-label="t('actions.play')"
           @click.stop="togglePlay"
         >
@@ -750,7 +803,7 @@ onBeforeUnmount(() => {
       <button
         v-if="isEnded && !showLoading"
         type="button"
-        class="absolute top-1/2 left-1/2 -translate-1/2 z-30 flex size-16 items-center justify-center rounded-full bg-black/70 text-white shadow-2xl transition-all duration-200 hover:scale-110 hover:bg-black/90 cursor-pointer focus-visible:outline-2 focus-visible:outline-white"
+        class="absolute top-1/2 left-1/2 -translate-1/2 z-30 flex size-16 sm:size-18 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md ring-1 ring-white/20 shadow-2xl transition-all duration-200 hover:scale-105 hover:bg-black/75 active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         :aria-label="t('actions.replay')"
         @click.stop="replay"
       >
@@ -761,31 +814,20 @@ onBeforeUnmount(() => {
       <Transition name="feedback-fade">
         <div
           v-if="feedbackState && !isEnded && !showLoading"
-          :key="feedbackState.id"
-          class="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2 z-30 flex items-center justify-center rounded-full bg-black/70 p-4 text-white shadow-2xl"
+          class="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2 z-30 flex items-center justify-center rounded-full bg-black/60 p-4 text-white backdrop-blur-md ring-1 ring-white/15 shadow-2xl"
         >
-          <BIcon
-            v-if="feedbackState.type === 'play'"
-            icon="PhPlay"
-            weight="fill"
-            class="size-8 translate-x-0.5"
-          />
-          <BIcon
-            v-else-if="feedbackState.type === 'pause'"
-            icon="PhPause"
-            weight="fill"
-            class="size-8"
-          />
           <div
-            v-else-if="feedbackState.type === 'skip-forward'"
-            class="flex items-center gap-1.5 px-2 text-label-md font-semibold"
+            v-if="feedbackState.type === 'skip-forward'"
+            dir="ltr"
+            class="flex items-center gap-1.5 px-2 text-label-md font-semibold tabular-nums"
           >
             <span>+5s</span>
             <BIcon icon="PhArrowRight" weight="bold" class="size-5" />
           </div>
           <div
             v-else-if="feedbackState.type === 'skip-back'"
-            class="flex items-center gap-1.5 px-2 text-label-md font-semibold"
+            dir="ltr"
+            class="flex items-center gap-1.5 px-2 text-label-md font-semibold tabular-nums"
           >
             <BIcon icon="PhArrowLeft" weight="bold" class="size-5" />
             <span>-5s</span>
@@ -796,34 +838,37 @@ onBeforeUnmount(() => {
       <!-- Bottom Controls Overlay -->
       <div
         dir="ltr"
-        class="absolute inset-x-0 bottom-0 z-20 flex flex-col justify-end bg-linear-to-t from-black/85 via-black/45 to-transparent px-3 pt-8 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-white transition-opacity duration-300 md:px-5"
+        class="absolute inset-x-0 bottom-0 z-20 flex flex-col justify-end bg-linear-to-t from-black/90 via-black/50 to-transparent px-3 pt-12 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-white transition-opacity duration-300 md:px-5"
         :class="showControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'"
         @mouseenter="showControls = true"
       >
         <!-- Timeline Seek Bar with Buffered Range & Hover Tooltip -->
         <div
           ref="sliderContainer"
-          class="group/slider relative flex w-full items-center py-2 cursor-pointer"
+          class="group/slider relative flex min-h-9 w-full items-center py-3 cursor-pointer"
           @mouseenter="onSliderMouseEnter"
           @mousemove="onSliderMouseMove"
           @mouseleave="onSliderMouseLeave"
         >
-          <!-- Hover Timestamp Tooltip -->
+          <!-- Hover / Scrubbing Timestamp Tooltip -->
           <div
-            v-if="hoverTime !== null && duration > 0"
-            class="pointer-events-none absolute -top-7 -translate-x-1/2 rounded bg-black/90 px-2 py-0.5 text-xs text-white shadow-md tabular-nums"
-            :style="{ left: `${hoverPercent}%` }"
+            v-if="tooltipTime !== null && duration > 0"
+            class="pointer-events-none absolute -top-7 -translate-x-1/2 rounded-md bg-black/85 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-md ring-1 ring-white/15 shadow-md tabular-nums"
+            :style="{ left: `${clampedTooltipPercent}%` }"
           >
-            {{ formatDuration(hoverTime) }}
+            {{ formatDuration(tooltipTime) }}
           </div>
 
-          <!-- Track Background & Buffered Progress Bar -->
-          <div class="pointer-events-none absolute inset-x-0 h-1 overflow-hidden rounded-full bg-white/25">
-            <!-- Background blob download progress when non-range streaming is downloading -->
+          <!-- Track Background, Hover Preview & Buffered Progress Bar -->
+          <div
+            class="pointer-events-none absolute inset-x-0 overflow-hidden rounded-full bg-white/25 transition-[height] duration-150 group-hover/slider:h-1.5"
+            :class="scrubbing ? 'h-1.5' : 'h-1'"
+          >
+            <!-- Hover Ghost Preview -->
             <div
-              v-if="isDownloadingBlob && downloadProgress !== null"
-              class="h-full bg-white/30"
-              :style="{ width: `${downloadProgress}%` }"
+              v-if="hoverPercent !== null && duration > 0"
+              class="absolute inset-y-0 left-0 bg-white/30"
+              :style="{ width: `${hoverPercent}%` }"
             />
             <!-- HTML5 Video Buffered Ranges -->
             <div
@@ -844,11 +889,13 @@ onBeforeUnmount(() => {
             :aria-label="t('actions.seek')"
             class="relative z-10 w-full"
             :pt="{
-              root: { class: 'bg-transparent! h-1!' },
-              range: { class: 'bg-white! h-1!' },
+              root: {
+                class: `bg-transparent! transition-[height] duration-150 group-hover/slider:h-1.5! ${scrubbing ? 'h-1.5!' : 'h-1!'}`,
+              },
+              range: { class: 'bg-white! h-full!' },
               handle: {
                 class:
-                  'bg-white! before:bg-white! size-3! transition-transform group-hover/slider:scale-135',
+                  'bg-white! before:bg-white! size-3.5! shadow-md transition-transform group-hover/slider:scale-125 focus-visible:outline-2 focus-visible:outline-white',
               },
             }"
             :dt="{ track: { background: 'transparent' } }"
@@ -859,38 +906,46 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- Controls Row -->
-        <div class="flex w-full items-center justify-between pt-1">
+        <div class="flex w-full items-center justify-between gap-x-2 pt-0.5">
           <!-- Left Controls: Play/Pause, Skip buttons, Time Display -->
-          <div class="flex items-center gap-x-1 md:gap-x-1.5">
+          <div class="flex items-center gap-x-0.5 sm:gap-x-1.5">
             <IconButton
               :icon="isPlaying ? 'PhPause' : 'PhPlay'"
               :label="isPlaying ? t('actions.pause') : t('actions.play')"
+              :title="`${isPlaying ? t('actions.pause') : t('actions.play')} (Space)`"
               weight="fill"
-              class="text-white! hover:bg-white/15!"
+              class="size-9! sm:size-10! text-white! hover:bg-white/15! focus-visible:outline-2! focus-visible:outline-white!"
               data-testid="viewer-play"
               @click="togglePlay"
             />
             <IconButton
               icon="PhArrowUUpLeft"
               :label="t('actions.rewind')"
-              class="text-white/85! hover:bg-white/15! hover:text-white!"
+              :title="`${t('actions.rewind')} (J)`"
+              class="hidden! sm:inline-flex! size-9! sm:size-10! text-white/85! hover:bg-white/15! hover:text-white! focus-visible:outline-2! focus-visible:outline-white!"
               @click="skip(-5)"
             />
             <IconButton
               icon="PhArrowUUpRight"
               :label="t('actions.forward')"
-              class="text-white/85! hover:bg-white/15! hover:text-white!"
+              :title="`${t('actions.forward')} (L)`"
+              class="hidden! sm:inline-flex! size-9! sm:size-10! text-white/85! hover:bg-white/15! hover:text-white! focus-visible:outline-2! focus-visible:outline-white!"
               @click="skip(5)"
             />
 
             <!-- Time Display -->
-            <div class="flex items-center gap-x-1 ps-1 text-label-sm tabular-nums text-white/90">
+            <div
+              dir="ltr"
+              class="flex items-center gap-x-1 ps-1 text-label-sm tabular-nums text-white/90"
+            >
               <span>{{ formatDuration(current) }}</span>
               <span class="text-white/50">/</span>
               <button
                 type="button"
-                class="cursor-pointer text-white/70 hover:text-white transition-colors"
+                class="cursor-pointer rounded px-1 py-0.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-white"
                 :title="t('actions.remainingTime')"
+                :aria-label="t('actions.remainingTime')"
+                :aria-pressed="showRemainingTime"
                 @click="showRemainingTime = !showRemainingTime"
               >
                 {{ displayedDuration }}
@@ -899,47 +954,54 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- Right Controls: Speed, Volume, PiP, Fullscreen -->
-          <div class="flex items-center gap-x-1 md:gap-x-1.5">
+          <div class="flex items-center gap-x-0.5 sm:gap-x-1.5">
             <!-- Playback Speed Badge -->
             <button
               type="button"
-              class="flex h-8 min-w-8 items-center justify-center rounded-md px-1.5 text-label-sm font-semibold text-white/85 transition hover:bg-white/15 hover:text-white cursor-pointer"
+              class="flex h-9 min-w-10 items-center justify-center rounded-lg px-2 text-label-sm font-semibold tabular-nums text-white/85 transition hover:bg-white/15 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-white"
               :title="t('actions.speed')"
-              :aria-label="t('actions.speed')"
+              :aria-label="`${t('actions.speed')}: ${playbackRate}x`"
               @click="cycleSpeed"
             >
               {{ playbackRate }}x
             </button>
 
-            <!-- Volume Control with Hover Slider -->
+            <!-- Volume Control with Hover & Focus Slider -->
             <div
               class="relative flex items-center group/volume"
               @mouseenter="showVolumeSlider = true"
               @mouseleave="showVolumeSlider = false"
+              @focusin="showVolumeSlider = true"
+              @focusout="onVolumeFocusOut"
             >
               <IconButton
                 :icon="isMuted || volume === 0 ? 'PhSpeakerSlash' : 'PhSpeakerHigh'"
                 :label="isMuted ? t('actions.unmute') : t('actions.mute')"
-                class="text-white! hover:bg-white/15!"
+                :title="`${isMuted ? t('actions.unmute') : t('actions.mute')} (M)`"
+                class="size-9! sm:size-10! text-white! hover:bg-white/15! focus-visible:outline-2! focus-visible:outline-white!"
                 @click="toggleMute"
               />
               <div
-                class="overflow-hidden transition-all duration-200 flex items-center"
+                class="hidden sm:flex items-center overflow-hidden transition-all duration-200"
                 :class="
                   showVolumeSlider
-                    ? 'w-18 opacity-100 me-1'
-                    : 'w-0 opacity-0 pointer-events-none'
+                    ? 'w-20 px-1.5 opacity-100'
+                    : 'w-0 px-0 opacity-0 pointer-events-none'
                 "
               >
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.05"
-                  :value="isMuted ? 0 : volume"
-                  class="h-1 w-16 cursor-pointer accent-white"
+                <Slider
+                  :model-value="isMuted ? 0 : volume"
+                  :min="0"
+                  :max="1"
+                  :step="0.05"
                   :aria-label="t('actions.volume')"
-                  @input="setVolume(Number(($event.target as HTMLInputElement).value))"
+                  class="w-full"
+                  :pt="{
+                    root: { class: 'bg-white/25! h-1! rounded-full!' },
+                    range: { class: 'bg-white! h-full! rounded-full!' },
+                    handle: { class: 'bg-white! before:bg-white! size-3! shadow-sm' },
+                  }"
+                  @update:model-value="(val) => setVolume(Array.isArray(val) ? val[0]! : val)"
                 />
               </div>
             </div>
@@ -949,7 +1011,8 @@ onBeforeUnmount(() => {
               v-if="supportsPiP"
               icon="PhMonitorArrowUp"
               :label="t('actions.pip')"
-              class="hidden! text-white/85! hover:bg-white/15! hover:text-white! sm:inline-flex!"
+              :title="t('actions.pip')"
+              class="hidden! size-9! sm:inline-flex! sm:size-10! text-white/85! hover:bg-white/15! hover:text-white! focus-visible:outline-2! focus-visible:outline-white!"
               @click="togglePiP"
             />
 
@@ -957,7 +1020,8 @@ onBeforeUnmount(() => {
             <IconButton
               :icon="isFullscreen ? 'PhCornersIn' : 'PhFrameCorners'"
               :label="isFullscreen ? t('actions.exitFullscreen') : t('actions.fullscreen')"
-              class="text-white! hover:bg-white/15!"
+              :title="`${isFullscreen ? t('actions.exitFullscreen') : t('actions.fullscreen')} (F)`"
+              class="size-9! sm:size-10! text-white! hover:bg-white/15! focus-visible:outline-2! focus-visible:outline-white!"
               @click="toggleFullscreen"
             />
           </div>
@@ -975,12 +1039,12 @@ onBeforeUnmount(() => {
 .loading-fade-enter-from,
 .loading-fade-leave-to {
   opacity: 0;
-  transform: translate(-50%, -50%) scale(0.85);
+  transform: scale(0.85);
 }
 .loading-fade-enter-to,
 .loading-fade-leave-from {
   opacity: 1;
-  transform: translate(-50%, -50%) scale(1);
+  transform: scale(1);
 }
 
 .feedback-fade-enter-active,
@@ -990,11 +1054,11 @@ onBeforeUnmount(() => {
 .feedback-fade-enter-from,
 .feedback-fade-leave-to {
   opacity: 0;
-  transform: translate(-50%, -50%) scale(0.75);
+  transform: scale(0.75);
 }
 .feedback-fade-enter-to,
 .feedback-fade-leave-from {
   opacity: 1;
-  transform: translate(-50%, -50%) scale(1);
+  transform: scale(1);
 }
 </style>
