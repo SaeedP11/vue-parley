@@ -56,6 +56,7 @@
     "dev": "vite build --watch",
     "demo": "pnpm build && pnpm --filter demo dev",
     "demo:build": "pnpm build && pnpm --filter demo build",
+    "test:unit": "node --test --experimental-strip-types tests/*.test.ts",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:harness": "vite --config e2e/vite.config.ts",

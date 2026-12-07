@@ -4,6 +4,7 @@ import ProgressSpinner from "primevue/progressspinner";
 import { useMessagesStore } from "~/stores/messageStores";
 import { useMediaStore } from "~/stores/mediaStore";
 import { formatBytes } from "~/utils/format";
+import { resolveWebMDuration } from "~/utils/video";
 import useLocalI18n from "~/composables/useLocalI18n";
 import { chatBubble, mediaViewer } from "@i18n/locales";
 
@@ -160,24 +161,13 @@ const knownDuration = ref(0);
 const handleMetadata = () => {
   const el = videoRef.value;
   if (!el) return;
-  const d = el.duration;
-  if (Number.isFinite(d) && d > 0) {
-    knownDuration.value = d;
-  } else if (d === Infinity) {
-    const onTime = () => {
-      el.removeEventListener("timeupdate", onTime);
-      const resolved =
-        Number.isFinite(el.duration) && el.duration > 0
-          ? el.duration
-          : el.currentTime;
-      if (Number.isFinite(resolved) && resolved > 0) {
-        knownDuration.value = resolved;
-      }
-      el.currentTime = 0;
-    };
-    el.addEventListener("timeupdate", onTime, { once: true });
-    el.currentTime = 1e101;
-  }
+  resolveWebMDuration(
+    el,
+    (resolved) => {
+      knownDuration.value = resolved;
+    },
+    { restoreTime: false },
+  );
 };
 
 const handleTimeUpdate = () => {
