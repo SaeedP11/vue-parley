@@ -20,6 +20,8 @@ const {
   onSliderMouseEnter,
   onSliderMouseMove,
   onSliderMouseLeave,
+  onSliderPointerDown,
+  onSliderPointerUp,
 } = useVideoPlayerContext();
 </script>
 
@@ -27,9 +29,12 @@ const {
   <!-- Timeline Seek Bar with Buffered Range & Hover Tooltip -->
   <div
     :ref="(el) => { sliderContainer = el as HTMLElement | null; }"
-    class="group/slider relative flex min-h-9 w-full items-center py-3 cursor-pointer"
+    class="group/slider relative flex min-h-9 w-full items-center py-3 touch-none cursor-pointer"
     @pointerenter="onSliderMouseEnter"
+    @pointerdown="onSliderPointerDown"
     @pointermove="onSliderMouseMove"
+    @pointerup="onSliderPointerUp"
+    @pointercancel="onSliderPointerUp"
     @pointerleave="onSliderMouseLeave"
   >
     <!-- Hover / Scrubbing Timestamp Tooltip -->
@@ -72,12 +77,12 @@ const {
       class="relative z-10 w-full"
       :pt="{
         root: {
-          class: `bg-transparent! transition-[height] duration-150 group-hover/slider:h-1.5! ${scrubbing ? 'h-1.5!' : 'h-1!'}`,
+          class: `pointer-events-none! bg-transparent! transition-[height] duration-150 group-hover/slider:h-1.5! ${scrubbing ? 'h-1.5!' : 'h-1!'}`,
         },
         range: { class: 'bg-white! h-full! rounded-full!' },
         handle: {
           class:
-            'opacity-0! bg-transparent! before:bg-transparent! shadow-none! focus-visible:opacity-100! focus-visible:bg-white! focus-visible:outline-2 focus-visible:outline-white',
+            'pointer-events-none! opacity-0! bg-transparent! before:bg-transparent! shadow-none! focus-visible:opacity-100! focus-visible:bg-white! focus-visible:outline-2 focus-visible:outline-white',
         },
       }"
       :dt="{ track: { background: 'transparent' } }"

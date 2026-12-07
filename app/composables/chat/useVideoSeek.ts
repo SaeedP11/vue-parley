@@ -2,6 +2,7 @@ import { computed, ref, type Ref } from "vue";
 import {
   clampTooltipPercent,
   computeBufferedRanges,
+  computeSeekPosition,
   isTimeInBufferedRanges,
   resolveWebMDuration,
   type BufferedRange,
@@ -179,6 +180,20 @@ export function useVideoSeek(options: UseVideoSeekOptions) {
     cachedSliderRect = null;
   };
 
+  const getSliderRect = (): DOMRect | null => {
+    if (!options.sliderContainer.value) return null;
+    if (!cachedSliderRect || cachedSliderRect.width <= 0) {
+      cachedSliderRect = options.sliderContainer.value.getBoundingClientRect();
+    }
+    return cachedSliderRect.width > 0 ? cachedSliderRect : null;
+  };
+
+  const getPositionFromClientX = (clientX: number): { percent: number; time: number } | null => {
+    const rect = getSliderRect();
+    if (!rect) return null;
+    return computeSeekPosition(clientX, rect, duration.value);
+  };
+
   const onSliderMouseEnter = () => {
     if (options.sliderContainer.value) {
       cachedSliderRect = options.sliderContainer.value.getBoundingClientRect();
@@ -186,26 +201,55 @@ export function useVideoSeek(options: UseVideoSeekOptions) {
   };
 
   const onSliderMouseMove = (e: MouseEvent | PointerEvent) => {
-    if (!options.sliderContainer.value || !duration.value || duration.value <= 0) {
+    const pos = getPositionFromClientX(e.clientX);
+    if (!pos) {
       hoverTime.value = null;
       hoverPercent.value = null;
       return;
     }
-    if (!cachedSliderRect || cachedSliderRect.width <= 0) {
-      cachedSliderRect = options.sliderContainer.value.getBoundingClientRect();
+    hoverPercent.value = pos.percent;
+    hoverTime.value = pos.time;
+    if (scrubbing.value) {
+      seek(pos.time);
     }
-    const rect = cachedSliderRect;
-    if (rect.width <= 0) return;
-    const offsetX = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
-    const percent = (offsetX / rect.width) * 100;
-    hoverPercent.value = percent;
-    hoverTime.value = (percent / 100) * duration.value;
   };
 
   const onSliderMouseLeave = () => {
+    if (scrubbing.value) return;
     cachedSliderRect = null;
     hoverTime.value = null;
     hoverPercent.value = null;
+  };
+
+  const onSliderPointerDown = (e: PointerEvent) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (!duration.value || duration.value <= 0) return;
+    e.preventDefault();
+    cachedSliderRect = options.sliderContainer.value?.getBoundingClientRect() ?? null;
+    const pos = getPositionFromClientX(e.clientX);
+    if (!pos) return;
+    const target = e.currentTarget as HTMLElement | null;
+    target?.setPointerCapture?.(e.pointerId);
+    scrubbing.value = true;
+    lastSeekTimestamp = 0;
+    hoverPercent.value = pos.percent;
+    hoverTime.value = pos.time;
+    seek(pos.time);
+  };
+
+  const onSliderPointerUp = (e: PointerEvent) => {
+    if (!scrubbing.value) return;
+    const target = e.currentTarget as HTMLElement | null;
+    if (target?.hasPointerCapture?.(e.pointerId)) {
+      target.releasePointerCapture(e.pointerId);
+    }
+    const pos = e.type === "pointercancel" ? null : getPositionFromClientX(e.clientX);
+    onSlideEnd(pos ? pos.time : current.value);
+    if (e.type === "pointercancel") {
+      cachedSliderRect = null;
+      hoverTime.value = null;
+      hoverPercent.value = null;
+    }
   };
 
   const resetSeekState = () => {
@@ -236,6 +280,8 @@ export function useVideoSeek(options: UseVideoSeekOptions) {
     onSliderMouseEnter,
     onSliderMouseMove,
     onSliderMouseLeave,
+    onSliderPointerDown,
+    onSliderPointerUp,
     resetSeekState,
     setFullyBuffered,
     clearBuffered,

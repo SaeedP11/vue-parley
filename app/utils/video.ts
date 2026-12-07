@@ -109,3 +109,19 @@ export function resolveWebMDuration(
   el.currentTime = 1e101;
   return true;
 }
+
+/**
+ * Computes clamped seek percentage (0–100) and time (seconds) from a horizontal pointer coordinate.
+ */
+export function computeSeekPosition(
+  clientX: number,
+  rect: { left: number; width: number },
+  duration: number,
+): { percent: number; time: number } | null {
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(rect.width) || rect.width <= 0) {
+    return null;
+  }
+  const offsetX = Math.max(0, Math.min(clientX - rect.left, rect.width));
+  const percent = (offsetX / rect.width) * 100;
+  return { percent, time: (percent / 100) * duration };
+}

@@ -4,6 +4,7 @@ import { ref } from "vue";
 import {
   clampTooltipPercent,
   computeBufferedRanges,
+  computeSeekPosition,
   isTimeInBufferedRanges,
   resolveWebMDuration,
   type TimeRangesLike,
@@ -339,5 +340,24 @@ describe("useVideoOverlay", () => {
     await new Promise((r) => setTimeout(r, 45));
     assert.equal(feedbackState.value, null);
     cleanup();
+  });
+});
+
+describe("computeSeekPosition", () => {
+  it("computes clamped percent and time from pointer clientX", () => {
+    assert.deepEqual(computeSeekPosition(150, { left: 100, width: 200 }, 100), {
+      percent: 25,
+      time: 25,
+    });
+    assert.deepEqual(computeSeekPosition(50, { left: 100, width: 200 }, 100), {
+      percent: 0,
+      time: 0,
+    });
+    assert.deepEqual(computeSeekPosition(400, { left: 100, width: 200 }, 100), {
+      percent: 100,
+      time: 100,
+    });
+    assert.equal(computeSeekPosition(150, { left: 100, width: 0 }, 100), null);
+    assert.equal(computeSeekPosition(150, { left: 100, width: 200 }, 0), null);
   });
 });
